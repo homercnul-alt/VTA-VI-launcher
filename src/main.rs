@@ -71,6 +71,7 @@ const ID_PAD: i32 = 161;
 const ID_MODMENU: i32 = 162;
 // The Mods window (`mods`): its button on the main window, then its own controls.
 const ID_MODS: i32 = 163;
+const ID_LANG: i32 = 188;
 const ID_M_INFO: i32 = 181;
 const ID_M_LIST: i32 = 182;
 const ID_M_ADD: i32 = 183;
@@ -401,7 +402,7 @@ fn save_ini(c: &Choice, zen3: bool, lowgfx: bool, native: bool, discord_on: bool
     // Keys the window has no control for, kept as the user wrote them.
     let mut text = text;
     let ini = read_ini();
-    for key in ["discord", "fps", "perf", "modmenu_exe", "modmenu_sha256", "nofreeze", "extra", "close", "keep", "window", "stream", "theme"] {
+    for key in ["discord", "fps", "perf", "modmenu_exe", "modmenu_sha256", "nofreeze", "extra", "close", "keep", "window", "stream", "theme", "logo", "sonic", "lang"] {
         if let Some(v) = ini_get(&ini, key) {
             text.push_str(&format!("{key}={v}\r\n"));
         }
@@ -793,6 +794,12 @@ fn play(hwnd: HWND) {
         message(hwnd, &format!("Les réglages graphiques du jeu n'ont pas pu être changés : {e}"), true);
     }
     let mut args = profiles::play_args(&c, &p.game.to_string_lossy());
+    // The game's language (`lang=` in the ini), vodka and larp's `LARP_GAME_LANGUAGE`; before `extra`,
+    // so a switch of the user's own still wins.
+    if let Some(set) = language_switch(ini_get(&read_ini(), "lang")) {
+        args.push("--set".into());
+        args.push(set);
+    }
     // `fps=22` in the ini: the title's own frames capped there (frame generation shows more).
     profiles::cap_fps(&mut args, ini_get(&read_ini(), "fps"));
     // `nofreeze=1` (Darner): a draw whose pipeline is not made yet is left out after the frame's
@@ -1305,6 +1312,72 @@ static MODS_OWNER: std::sync::atomic::AtomicIsize = std::sync::atomic::AtomicIsi
 /// The Mods window's client size, in 96-dpi units.
 const MODS_SIZE: (i32, i32) = (680, 440);
 
+/// The game's languages: one per language of the `<Resources>` in its `MicrosoftGame.Config`
+/// (code given to the game, name in the menu, name on the button). "auto": Windows' own.
+const LANGUAGES: [(&str, &str, &str); 13] = [
+    ("auto", "Auto (langue de Windows)", "Auto"),
+    ("fr-FR", "Français", "Français"),
+    ("en-US", "English", "English"),
+    ("de-DE", "Deutsch", "Deutsch"),
+    ("it-IT", "Italiano", "Italiano"),
+    ("es-ES", "Español (España)", "Español"),
+    ("es-MX", "Español (México)", "Español MX"),
+    ("pt-BR", "Português (Brasil)", "Português BR"),
+    ("pt-PT", "Português (Portugal)", "Português PT"),
+    ("pl-PL", "Polski", "Polski"),
+    ("ru-RU", "Русский", "Русский"),
+    ("ko-KR", "한국어", "한국어"),
+    ("zh-TW", "中文 (繁體)", "中文"),
+];
+
+/// `lang=` in the ini as one of [`LANGUAGES`] (its index); anything else is "auto".
+fn language_index(lang: Option<&str>) -> usize {
+    lang.and_then(|l| LANGUAGES.iter().position(|(code, _, _)| code.eq_ignore_ascii_case(l.trim()))).unwrap_or(0)
+}
+
+fn language_button_text(lang: Option<&str>) -> String {
+    format!("Langue : {}", LANGUAGES[language_index(lang)].2)
+}
+
+/// The `--set` that gives the game its language, none for "auto".
+fn language_switch(lang: Option<&str>) -> Option<String> {
+    match language_index(lang) {
+        0 => None,
+        i => Some(format!("LARP_GAME_LANGUAGE={}", LANGUAGES[i].0)),
+    }
+}
+
+/// The language button: a menu of [`LANGUAGES`] under it, the one picked kept in the ini.
+fn pick_language(hwnd: HWND) {
+    let now = language_index(ini_get(&read_ini(), "lang"));
+    // SAFETY: a menu of our own, destroyed here; our own window's button.
+    let picked = unsafe {
+        let menu = CreatePopupMenu();
+        if menu.is_null() {
+            return;
+        }
+        for (i, (_, name, _)) in LANGUAGES.iter().enumerate() {
+            let label = w(name);
+            let flags = MF_STRING | if i == now { MF_CHECKED } else { 0 };
+            AppendMenuW(menu, flags, i + 1, label.as_ptr());
+            if i == 0 {
+                AppendMenuW(menu, MF_SEPARATOR, 0, std::ptr::null());
+            }
+        }
+        let mut r: RECT = std::mem::zeroed();
+        GetWindowRect(GetDlgItem(hwnd, ID_LANG), &mut r);
+        let cmd = TrackPopupMenu(menu, TPM_RETURNCMD | TPM_LEFTALIGN | TPM_BOTTOMALIGN, r.left, r.top, 0, hwnd, std::ptr::null());
+        DestroyMenu(menu);
+        cmd
+    };
+    if picked <= 0 {
+        return;
+    }
+    let code = LANGUAGES[picked as usize - 1].0;
+    set_ini_key("lang", code);
+    set_text(hwnd, ID_LANG, &language_button_text(Some(code)));
+}
+
 /// The name the window shows: "SONIC" in the Sonic look (F4), else the launcher's own.
 fn shown_name() -> String {
     if skin::sonic() { "SONIC".to_owned() } else { app_name() }
@@ -1713,6 +1786,7 @@ fn build_window(hwnd: HWND) {
         control(hwnd, "STATIC", "Thème :", SS_LEFT, R0, ID_THEME_LABEL, font);
         control(hwnd, "BUTTON", "Clair", BS_RADIOBUTTON as u32 | WS_TABSTOP | WS_GROUP, R0, ID_THEME_LIGHT, font);
         control(hwnd, "BUTTON", "Sombre", BS_RADIOBUTTON as u32 | WS_TABSTOP, R0, ID_THEME_DARK, font);
+        control(hwnd, "BUTTON", &language_button_text(ini_get(&read_ini(), "lang")), WS_TABSTOP, R0, ID_LANG, font);
 
         let list = LBS_NOTIFY as u32 | LBS_NOINTEGRALHEIGHT as u32 | WS_VSCROLL | WS_BORDER | WS_TABSTOP | WS_GROUP;
         control(hwnd, "BUTTON", "Saves", grp, R0, ID_GRP_SAVES, font);
@@ -1846,6 +1920,7 @@ const LEFT: &[(i32, i32, i32, i32, i32)] = &[
     (ID_THEME_LABEL, 4, 760, 60, 20),
     (ID_THEME_LIGHT, 68, 756, 90, 28),
     (ID_THEME_DARK, 164, 756, 90, 28),
+    (ID_LANG, 264, 756, 156, 28),
 ];
 const LEFT_W: i32 = 420;
 const LEFT_H: i32 = 788;
@@ -2034,6 +2109,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
                 ID_SAVE_OPEN => open_saves_folder(),
                 ID_FULLSCREEN => toggle_full(hwnd),
                 ID_MODS => open_mods(hwnd),
+                ID_LANG => pick_language(hwnd),
                 ID_THEME_LIGHT => choose_theme(hwnd, false),
                 ID_THEME_DARK => choose_theme(hwnd, true),
                 ID_SAVE_LIST | ID_PROGRESS_LIST if code == LBN_DBLCLK => use_save(hwnd),
@@ -2178,6 +2254,20 @@ fn main() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn game_language_choice() {
+        assert_eq!(language_switch(None), None);
+        assert_eq!(language_switch(Some("auto")), None);
+        assert_eq!(language_switch(Some("xx-YY")), None);
+        assert_eq!(language_switch(Some("es-MX")).as_deref(), Some("LARP_GAME_LANGUAGE=es-MX"));
+        assert_eq!(language_switch(Some(" en-us ")).as_deref(), Some("LARP_GAME_LANGUAGE=en-US"));
+        assert_eq!(language_button_text(Some("fr-FR")), "Langue : Français");
+        assert_eq!(language_button_text(Some("nope")), "Langue : Auto");
+        // Every code is one the game lists in its MicrosoftGame.Config (seen on this build).
+        let listed = "en-US fr-FR de-DE it-IT es-ES es-MX pt-BR pt-PT pl-PL ru-RU ko-KR zh-TW";
+        assert!(LANGUAGES[1..].iter().all(|(c, _, _)| listed.split(' ').any(|l| l == *c)));
+    }
 
     /// The folder VTA VI's setup installs (`vodka\bin\vodka.exe`, `BUILD.txt` with `mvfg=6`) is a
     /// VODKA package run from `bin\`, with MVFG up to 6x.
