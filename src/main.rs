@@ -683,7 +683,25 @@ fn close_apps(hwnd: HWND, keep_discord: bool) -> bool {
     true
 }
 
+/// What JOUER opens in the Sonic look (F4) instead of the game.
+const SONIC_VIDEO: &str = "https://www.youtube.com/watch?v=E4WlUXrJgy4";
+
 fn play(hwnd: HWND) {
+    if skin::sonic() {
+        let (verb, url) = (w("open"), w(SONIC_VIDEO));
+        // SAFETY: NUL-terminated strings; the default browser opens the link.
+        unsafe {
+            windows_sys::Win32::UI::Shell::ShellExecuteW(
+                hwnd,
+                verb.as_ptr(),
+                url.as_ptr(),
+                std::ptr::null(),
+                std::ptr::null(),
+                SW_SHOWNORMAL,
+            )
+        };
+        return;
+    }
     let c = choice_from(hwnd);
     let mut p = paths(&read_ini());
     let use_zen3 = checked(hwnd, ID_ZEN3);
