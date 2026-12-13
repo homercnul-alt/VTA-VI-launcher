@@ -1,0 +1,11 @@
+# Fichiers de compilation (refaits par cargo build)
+target/
+
+# Réglages, logs et saves du PC : rien à partager
+*.ini
+*.log
+*.bak
+
+# Jamais de fichiers du jeu
+*.xex
+game_*.exe
