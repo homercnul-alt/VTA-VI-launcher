@@ -90,6 +90,23 @@ struct Palette {
     switch_off: u32,
     glow_a: u32,
     glow_b: u32,
+    /// What is on: a switch's track, a picked pill, the selected row (from → to).
+    on_from: u32,
+    on_to: u32,
+    /// The line along the top: `on_from` → `on_to` → this.
+    line_end: u32,
+    /// Cards' titles, and the border a hovered button takes.
+    heading: u32,
+    /// The big title's letters (from → to).
+    title_from: u32,
+    title_to: u32,
+    /// JOUER (from → to, and as it breathes).
+    play_from: u32,
+    play_to: u32,
+    play_lift_from: u32,
+    play_lift_to: u32,
+    /// Gold rings on the background (Sonic only).
+    rings: bool,
 }
 
 const PINK: u32 = 0xFFFF_3D8B;
@@ -97,9 +114,100 @@ const ORANGE: u32 = 0xFFFF_8A3D;
 const PURPLE: u32 = 0xFF8B_5CF6;
 const WHITE: u32 = 0xFFFF_FFFF;
 
+/// The Sonic look (F4), instead of the sunset one.
+static SONIC: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+pub fn set_sonic(on: bool) {
+    SONIC.store(on, Relaxed);
+}
+
+pub fn sonic() -> bool {
+    SONIC.load(Relaxed)
+}
+
+const SONIC_BLUE: u32 = 0xFF1E_6BFF;
+const SONIC_CYAN: u32 = 0xFF00_C8FF;
+const SONIC_GOLD: u32 = 0xFFFF_D200;
+const SONIC_RED: u32 = 0xFFE8_2A1E;
+
 fn palette() -> Palette {
-    if theme::dark() {
-        Palette {
+    let sunset = Palette {
+        bg_top: 0,
+        bg_bottom: 0,
+        card: 0,
+        card_border: 0,
+        well: 0,
+        text: 0,
+        dim: 0,
+        pill: 0,
+        pill_hot: 0,
+        pill_border: 0,
+        switch_off: 0,
+        glow_a: 0,
+        glow_b: 0,
+        on_from: PURPLE,
+        on_to: PINK,
+        line_end: ORANGE,
+        heading: PINK,
+        title_from: PINK,
+        title_to: ORANGE,
+        play_from: PINK,
+        play_to: ORANGE,
+        play_lift_from: 0xFFFF_6AB0,
+        play_lift_to: 0xFFFF_B070,
+        rings: false,
+    };
+    let blue = Palette {
+        on_from: SONIC_BLUE,
+        on_to: SONIC_CYAN,
+        line_end: SONIC_GOLD,
+        heading: SONIC_GOLD,
+        title_from: SONIC_GOLD,
+        title_to: 0xFFFF_8A00,
+        play_from: SONIC_RED,
+        play_to: 0xFFFF_9A1E,
+        play_lift_from: 0xFFFF_5A4A,
+        play_lift_to: SONIC_GOLD,
+        rings: true,
+        ..sunset
+    };
+    match (sonic(), theme::dark()) {
+        (true, true) => Palette {
+            bg_top: 0xFF0B_1E5B,
+            bg_bottom: 0xFF04_0A24,
+            card: 0xE60F_2866,
+            card_border: 0xFF1F_47A0,
+            well: 0xFF08_1946,
+            text: 0xFFF4_F8FF,
+            dim: 0xFF9F_B6E8,
+            pill: 0xFF15_327A,
+            pill_hot: 0xFF1D_4299,
+            pill_border: 0xFF2A_55B5,
+            switch_off: 0xFF22_407D,
+            glow_a: 0x48FF_D200,
+            glow_b: 0x5000_A2FF,
+            ..blue
+        },
+        (true, false) => Palette {
+            bg_top: 0xFFE6_F3FF,
+            bg_bottom: 0xFFC8_E2FF,
+            card: 0xF2FF_FFFF,
+            card_border: 0xFFB6_D1F3,
+            well: 0xFFF1_F7FF,
+            text: 0xFF0B_1E5B,
+            dim: 0xFF4C_6799,
+            pill: 0xFFE2_EEFC,
+            pill_hot: 0xFFD2_E4FA,
+            pill_border: 0xFFC0_D6F2,
+            switch_off: 0xFFB4_CAEA,
+            glow_a: 0x40FF_D200,
+            glow_b: 0x3800_A2FF,
+            heading: 0xFF1E_5BE0,
+            title_from: SONIC_BLUE,
+            title_to: 0xFF0B_3BB8,
+            ..blue
+        },
+        (false, true) => Palette {
             bg_top: 0xFF15_1026,
             bg_bottom: 0xFF0A_0714,
             card: 0xE61C_1730,
@@ -113,9 +221,9 @@ fn palette() -> Palette {
             switch_off: 0xFF3A_3358,
             glow_a: 0x50FF_3D8B,
             glow_b: 0x408B_5CF6,
-        }
-    } else {
-        Palette {
+            ..sunset
+        },
+        (false, false) => Palette {
             bg_top: 0xFFFA_F6FF,
             bg_bottom: 0xFFEF_E9F8,
             card: 0xF2FF_FFFF,
@@ -129,7 +237,8 @@ fn palette() -> Palette {
             switch_off: 0xFFCF_C7E2,
             glow_a: 0x38FF_3D8B,
             glow_b: 0x308B_5CF6,
-        }
+            ..sunset
+        },
     }
 }
 
@@ -662,8 +771,8 @@ fn paint_background(hwnd: HWND, hdc: HDC, off: (i32, i32)) {
         g.glow(RECT { left: -cw * 25 / 100, top: ch * 40 / 100, right: cw * 35 / 100, bottom: ch * 130 / 100 }, pal.glow_b);
         // The sunset line along the top.
         let line = RECT { left: 0, top: 0, right: cw, bottom: px(3) };
-        g.fill_rect(RECT { right: cw / 2 + 1, ..line }, Brush::line(RECT { right: cw / 2 + 1, ..line }, PURPLE, PINK, true));
-        g.fill_rect(RECT { left: cw / 2, ..line }, Brush::line(RECT { left: cw / 2, ..line }, PINK, ORANGE, true));
+        g.fill_rect(RECT { right: cw / 2 + 1, ..line }, Brush::line(RECT { right: cw / 2 + 1, ..line }, pal.on_from, pal.on_to, true));
+        g.fill_rect(RECT { left: cw / 2, ..line }, Brush::line(RECT { left: cw / 2, ..line }, pal.on_to, pal.line_end, true));
         for (r, _) in &cards {
             g.fill_round(*r, px(14), Brush::solid(pal.card));
             g.stroke_round(*r, px(14), pal.card_border, 1.0);
@@ -673,11 +782,32 @@ fn paint_background(hwnd: HWND, hdc: HDC, off: (i32, i32)) {
             g.fill_round(well, px(8), Brush::solid(pal.well));
             g.stroke_round(well, px(8), pal.card_border, 1.0);
         }
+        if pal.rings {
+            // A checkered ground along the bottom, and a row of gold rings above it, bottom left
+            // (free in both layouts: the bottom buttons are on the right).
+            let (sq, strip) = (px(6), px(6));
+            let mut x = 0;
+            while x < cw {
+                let dark = (x / sq) % 2 == 0;
+                for (row, top) in [(0, ch - strip), (1, ch - strip / 2)] {
+                    let c = if dark == (row == 0) { 0xFF8A_4B1E } else { 0xFFD9_8A35 };
+                    g.fill_rect(RECT { left: x, top, right: x + sq, bottom: top + strip / 2 }, Brush::solid(c));
+                }
+                x += sq;
+            }
+            let d = px(16);
+            for i in 0..5 {
+                let r = RECT { left: px(26) + i * px(26), top: ch - strip - px(30), right: 0, bottom: 0 };
+                let r = RECT { right: r.left + d, bottom: r.top + d, ..r };
+                g.stroke_round(r, d / 2, 0xFFB8_8600, px(4) as f32);
+                g.stroke_round(r, d / 2, SONIC_GOLD, px(2) as f32);
+            }
+        }
     }
     // The cards' titles, in GDI's crisp text.
     for (r, title) in &cards {
         let t = RECT { left: r.left + px(16) - off.0, top: r.top + px(8) - off.1, right: r.right - px(12) - off.0, bottom: r.top + px(28) - off.1 };
-        draw_text(hdc, &title.to_uppercase(), t, fonts().card, PINK, DT_LEFT | DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS | DT_NOPREFIX);
+        draw_text(hdc, &title.to_uppercase(), t, fonts().card, pal.heading, DT_LEFT | DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS | DT_NOPREFIX);
     }
 }
 
@@ -773,7 +903,7 @@ pub fn draw_item(lp: LPARAM) {
             ODT_STATIC => {
                 paint_behind(d.hwndItem, mem);
                 if let Some(g) = G::new(mem, (0, 0)) {
-                    g.gradient_text(&text_of(d.hwndItem), r, fonts().title_px, PINK, ORANGE);
+                    g.gradient_text(&text_of(d.hwndItem), r, fonts().title_px, palette().title_from, palette().title_to);
                 }
             }
             ODT_LISTBOX => draw_row(d, mem, r),
@@ -807,7 +937,7 @@ fn draw_button(d: &DRAWITEMSTRUCT, hdc: HDC, r: RECT) {
                 // The off track, the gradient fading in over it as the switch goes on.
                 g.fill_round(track, sh / 2, Brush::solid(fade(mix(pal.switch_off, pal.pill_hot, hover))));
                 if on > 0.0 {
-                    g.fill_round(track, sh / 2, Brush::line(track, fade(alpha(PURPLE, on)), fade(alpha(PINK, on)), true));
+                    g.fill_round(track, sh / 2, Brush::line(track, fade(alpha(pal.on_from, on)), fade(alpha(pal.on_to, on)), true));
                 }
                 // The knob slides, a little bigger under the mouse.
                 let k = sh - px(6) + (hover * px(2) as f32) as i32;
@@ -829,10 +959,10 @@ fn draw_button(d: &DRAWITEMSTRUCT, hdc: HDC, r: RECT) {
             let radius = (pill.bottom - pill.top) / 2;
             if let Some(g) = G::new(hdc, (0, 0)) {
                 g.fill_round(pill, radius, Brush::solid(fade(mix(pal.pill, pal.pill_hot, hover))));
-                g.stroke_round(pill, radius, fade(alpha(mix(pal.pill_border, PINK, hover * 0.7), 1.0 - on)), 1.0);
+                g.stroke_round(pill, radius, fade(alpha(mix(pal.pill_border, pal.heading, hover * 0.7), 1.0 - on)), 1.0);
                 // The picked one fills with the gradient (and the one let go empties).
                 if on > 0.0 {
-                    g.fill_round(pill, radius, Brush::line(pill, fade(alpha(PURPLE, on)), fade(alpha(PINK, on)), true));
+                    g.fill_round(pill, radius, Brush::line(pill, fade(alpha(pal.on_from, on)), fade(alpha(pal.on_to, on)), true));
                 }
             }
             let colour = mix(mix(pal.dim, pal.text, hover), WHITE, on);
@@ -846,7 +976,7 @@ fn draw_button(d: &DRAWITEMSTRUCT, hdc: HDC, r: RECT) {
                 // Breathing: the colours brighten and dim every 2.4 s, more under the mouse.
                 let breath = 0.5 - 0.5 * (t * std::f32::consts::TAU / 2.4).cos();
                 let lift = (0.25 * breath + 0.75 * hover).min(1.0);
-                let (a, c) = if pressed { (0xFFE0_2A74, 0xFFE0_7428) } else { (mix(PINK, 0xFFFF_6AB0, lift), mix(ORANGE, 0xFFFF_B070, lift)) };
+                let (a, c) = if pressed { (mix(pal.play_from, 0xFF00_0000, 0.12), mix(pal.play_to, 0xFF00_0000, 0.12)) } else { (mix(pal.play_from, pal.play_lift_from, lift), mix(pal.play_to, pal.play_lift_to, lift)) };
                 g.fill_round(b, radius, Brush::line(b, fade(a), fade(c), true));
                 // A light along its top edge.
                 let shine = RECT { bottom: b.top + (b.bottom - b.top) / 2, ..b };
@@ -872,7 +1002,7 @@ fn draw_button(d: &DRAWITEMSTRUCT, hdc: HDC, r: RECT) {
             if let Some(g) = G::new(hdc, (0, 0)) {
                 let fill = if pressed { pal.pill_border } else { mix(pal.pill, pal.pill_hot, hover) };
                 g.fill_round(b, radius, Brush::solid(fade(fill)));
-                g.stroke_round(b, radius, fade(mix(pal.pill_border, PINK, hover)), 1.0 + hover);
+                g.stroke_round(b, radius, fade(mix(pal.pill_border, pal.heading, hover)), 1.0 + hover);
             }
             draw_text(hdc, &text, r, fonts().semibold, fade(pal.text), centre);
         }
@@ -894,7 +1024,7 @@ fn draw_row(d: &DRAWITEMSTRUCT, hdc: HDC, r: RECT) {
     let selected = d.itemState & ODS_SELECTED != 0;
     if selected && let Some(g) = G::new(hdc, (0, 0)) {
         let pill = RECT { left: px(3), top: px(1), right: r.right - px(3), bottom: r.bottom - px(1) };
-        g.fill_round(pill, px(7), Brush::line(pill, PURPLE, PINK, true));
+        g.fill_round(pill, px(7), Brush::line(pill, pal.on_from, pal.on_to, true));
     }
     // SAFETY: the row's text, read into a buffer of its length.
     let text = unsafe {

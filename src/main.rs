@@ -29,7 +29,7 @@ use windows_sys::Win32::System::Registry::*;
 use windows_sys::Win32::System::SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX};
 use windows_sys::Win32::UI::HiDpi::*;
 use windows_sys::Win32::UI::WindowsAndMessaging::*;
-use windows_sys::Win32::UI::Input::KeyboardAndMouse::{VK_ESCAPE, VK_F8, VK_F11};
+use windows_sys::Win32::UI::Input::KeyboardAndMouse::{VK_ESCAPE, VK_F4, VK_F8, VK_F11};
 
 const ID_SERIES_X: i32 = 101;
 const ID_SERIES_S: i32 = 102;
@@ -1287,6 +1287,24 @@ static MODS_OWNER: std::sync::atomic::AtomicIsize = std::sync::atomic::AtomicIsi
 /// The Mods window's client size, in 96-dpi units.
 const MODS_SIZE: (i32, i32) = (680, 440);
 
+/// The name the window shows: "SONIC" in the Sonic look (F4), else the launcher's own.
+fn shown_name() -> String {
+    if skin::sonic() { "SONIC".to_owned() } else { app_name() }
+}
+
+/// F4: the Sonic look (blue, gold rings, "SONIC" as the title) or back to the usual one
+/// (`sonic=1` / `sonic=0` in the ini).
+fn toggle_sonic(hwnd: HWND) {
+    let on = !skin::sonic();
+    skin::set_sonic(on);
+    set_ini_key("sonic", if on { "1" } else { "0" });
+    set_text(hwnd, ID_TITLE, &shown_name());
+    let caption = w(&shown_name());
+    // SAFETY: our own window.
+    unsafe { SetWindowTextW(hwnd, caption.as_ptr()) };
+    restyle(hwnd);
+}
+
 /// F8: hides the VI picture top right, or shows it again (`logo=0` / `logo=1` in the ini).
 fn toggle_logo(hwnd: HWND) {
     // SAFETY: our own window's picture control.
@@ -1307,6 +1325,11 @@ fn choose_theme(hwnd: HWND, dark: bool) {
     set_ini_key("theme", theme::setting());
     set_checked(hwnd, ID_THEME_LIGHT, !dark);
     set_checked(hwnd, ID_THEME_DARK, dark);
+    restyle(hwnd);
+}
+
+/// The open windows drawn again in the current look (light or dark, sunset or Sonic).
+fn restyle(hwnd: HWND) {
     // The logo again, on the new background.
     let s = ui().scale;
     // SAFETY: our own window's picture control; the bitmap it held before is let go.
@@ -1612,7 +1635,7 @@ fn build_window(hwnd: HWND) {
     const R0: (i32, i32, i32, i32) = (0, 0, 0, 0);
     // SAFETY: children of the window being created.
     unsafe {
-        control(hwnd, "STATIC", &app_name(), 0x0D /* SS_OWNERDRAW */, R0, ID_TITLE, title_font);
+        control(hwnd, "STATIC", &shown_name(), 0x0D /* SS_OWNERDRAW */, R0, ID_TITLE, title_font);
         let pc = control(hwnd, "STATIC", &pc, SS_LEFT, R0, ID_PC, font);
         skin::register(pc, hwnd, skin::Kind::Dim);
         // Whether a pad is plugged in (`pads`), looked at again every two seconds.
@@ -2027,6 +2050,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
 fn main() {
     darner_home(&paths(&read_ini()).repo);
     theme::init(ini_get(&read_ini(), "theme"));
+    skin::set_sonic(ini_get(&read_ini(), "sonic") == Some("1"));
     // SAFETY: process setup and the message loop of our one window.
     unsafe {
         SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
@@ -2076,7 +2100,7 @@ fn main() {
             let (w0, h0) = frame(WIDE_START.0, WIDE_START.1);
             (w0.min(work_w), h0.min(work_h))
         };
-        let title_text = w(&app_name());
+        let title_text = w(&shown_name());
         let hwnd = CreateWindowExW(
             0,
             class.as_ptr(),
@@ -2118,6 +2142,11 @@ fn main() {
             // F8 (secret): the VI picture hidden or shown again, kept in the ini.
             if msg.message == WM_KEYDOWN && msg.wParam == VK_F8 as WPARAM {
                 toggle_logo(hwnd);
+                continue;
+            }
+            // F4 (secret): the Sonic look, or back.
+            if msg.message == WM_KEYDOWN && msg.wParam == VK_F4 as WPARAM {
+                toggle_sonic(hwnd);
                 continue;
             }
             if IsDialogMessageW(hwnd, &msg) == 0 {
