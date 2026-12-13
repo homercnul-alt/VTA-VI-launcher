@@ -436,10 +436,18 @@ pub fn install(entry: &Entry, kind: Kind, data: &Path, share: &Path, stamp: &str
     Ok(parked)
 }
 
-/// The first free `Partie <n>` in `<game>\Saves\Progression`.
+/// `Partie <n>` after the highest one in `<game>\Saves\Progression` (a deleted one's number is not
+/// given again, so the numbers stay in the order the saves were made).
 pub fn next_progress_name(share: &Path) -> String {
-    let dir = progress_dir(share);
-    (1..).map(|n| format!("Partie {n}")).find(|n| !dir.join(n).exists()).unwrap_or_default()
+    let top = std::fs::read_dir(progress_dir(share))
+        .map(|rd| {
+            rd.flatten()
+                .filter_map(|e| e.file_name().to_string_lossy().strip_prefix("Partie ")?.parse::<u32>().ok())
+                .max()
+                .unwrap_or(0)
+        })
+        .unwrap_or(0);
+    format!("Partie {}", top + 1)
 }
 
 /// Starts a new real-progress save: the game's save is kept first ([`park`]), then its story saves
@@ -457,14 +465,66 @@ pub fn new_game(data: &Path, share: &Path, stamp: &str) -> io::Result<(String, P
 }
 
 /// When the launcher opens: the progress of the last run goes into its real-progress save.
-/// Returns its name when it copied.
+/// Returns the save it copied into ([`save_progress`]).
 pub fn sync_active(data: &Path, share: &Path) -> io::Result<Option<String>> {
     let Some((Kind::Progress, name)) = active(data) else { return Ok(None) };
-    let dir = progress_dir(share).join(&name);
-    if !dir.is_dir() {
+    if !progress_dir(share).join(&name).is_dir() {
         return Ok(None);
     }
-    Ok(sync_progress(data, &dir)?.then_some(name))
+    save_progress(data, share, &name)
+}
+
+/// The mission a save is at: its latest story save's title, without the "(Auto) ".
+fn mission(found: &[Found]) -> Option<String> {
+    found
+        .iter()
+        .filter(|f| is_story(&f.folder))
+        .max_by(|a, b| a.written.cmp(&b.written).then_with(|| a.folder.cmp(&b.folder)))
+        .and_then(|f| f.title.as_deref())
+        .map(|t| without_auto(t).to_owned())
+}
+
+/// In `Saves\Progression`: each real-progress save's mission (`<name><TAB><mission>` lines). Kept
+/// beside the folders, as a folder is replaced whole at each copy.
+const MISSIONS_FILE: &str = ".missions.txt";
+
+/// The mission a real-progress save was last copied at.
+pub fn progress_mission(share: &Path, name: &str) -> Option<String> {
+    let text = std::fs::read_to_string(progress_dir(share).join(MISSIONS_FILE)).ok()?;
+    text.lines().find_map(|l| l.split_once('\t').filter(|(n, _)| *n == name).map(|(_, m)| m.to_owned()))
+}
+
+pub fn set_progress_mission(share: &Path, name: &str, mission: &str) -> io::Result<()> {
+    let path = progress_dir(share).join(MISSIONS_FILE);
+    let text = std::fs::read_to_string(&path).unwrap_or_default();
+    let mut lines: Vec<&str> =
+        text.lines().filter(|l| !l.is_empty() && l.split_once('\t').is_none_or(|(n, _)| n != name)).collect();
+    let line = format!("{name}\t{mission}");
+    lines.push(&line);
+    std::fs::write(path, lines.join("\r\n") + "\r\n")
+}
+
+/// Copies the game's progress into the real-progress save `name`, or, when the game is at another
+/// mission than that save, into a new one (`Partie <n>`, then the one in the game): each mission
+/// gets its own save, the last one's left as it was. A save with no mission yet (a new game, or one
+/// from before missions were kept) takes the game's. Returns the save it copied into.
+pub fn save_progress(data: &Path, share: &Path, name: &str) -> io::Result<Option<String>> {
+    let live = mission(&find_containers(&containers_root(data)));
+    let had = progress_mission(share, name).or_else(|| mission(&find_containers(&progress_dir(share).join(name))));
+    let target = match (&live, &had) {
+        (Some(now), Some(was)) if now != was => next_progress_name(share),
+        _ => name.to_owned(),
+    };
+    if !sync_progress(data, &progress_dir(share).join(&target))? {
+        return Ok(None);
+    }
+    if target != name {
+        set_active(data, Kind::Progress, &target)?;
+    }
+    if let Some(now) = &live {
+        set_progress_mission(share, &target, now)?;
+    }
+    Ok(Some(target))
 }
 
 /// What the game's save holds now: each container's newest committed version (the settings left
@@ -505,13 +565,17 @@ pub fn keep_progress(data: &Path, share: &Path, mut running: impl FnMut() -> boo
         seen = now.clone();
         if settled {
             let Some((Kind::Progress, name)) = active(data) else { return };
-            let dir = progress_dir(share).join(&name);
-            if !dir.is_dir() {
+            if !progress_dir(share).join(&name).is_dir() {
                 return;
             }
-            match sync_progress(data, &dir) {
-                Ok(true) if live_stamp(data) == now => {
-                    log(&format!("partie sauvegardée dans Progression\\{name} : {}", describe(&find_containers(&dir))));
+            match save_progress(data, share, &name) {
+                Ok(Some(into)) if live_stamp(data) == now => {
+                    let what = describe(&find_containers(&progress_dir(share).join(&into)));
+                    if into == name {
+                        log(&format!("partie sauvegardée dans Progression\\{into} : {what}"));
+                    } else {
+                        log(&format!("nouvelle mission : nouvelle partie Progression\\{into} : {what}"));
+                    }
                     copied = now;
                 }
                 Ok(_) => log("la partie a changé pendant la copie : elle sera refaite"),
@@ -694,6 +758,55 @@ mod tests {
     }
 
     #[test]
+    fn each_mission_gets_its_own_progress_save() {
+        let base = std::env::temp_dir().join(format!("vta-vi-missions-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let clock = std::cell::Cell::new(0u64);
+        let mk = |dir: &Path, title: &str| {
+            let v = dir.join("v1");
+            std::fs::create_dir_all(&v).unwrap();
+            std::fs::write(v.join("manifest"), b"m").unwrap();
+            clock.set(clock.get() + 1);
+            let at = std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_700_000_000 + clock.get());
+            std::fs::File::options().write(true).open(v.join("manifest")).unwrap().set_modified(at).unwrap();
+            let mut h = vec![0u8; 36];
+            h.extend(title.encode_utf16().flat_map(u16::to_le_bytes));
+            h.extend([0, 0]);
+            std::fs::write(v.join("1"), h).unwrap();
+        };
+        let data = base.join("data");
+        let root = containers_root(&data);
+        let share = base.join("Saves");
+        // Partie 1 from before missions were kept, at Hé, Arnold ! (its own saves say so).
+        mk(&progress_dir(&share).join("Partie 1").join("SARC0004~0000000000000004"), "Hé, Arnold !");
+        mk(&root.join("SARC0004~0000000000000004"), "Hé, Arnold !");
+        set_active(&data, Kind::Progress, "Partie 1").unwrap();
+
+        // Same mission, autosaved: still Partie 1, and its mission is kept.
+        mk(&root.join("SARC0015~f3ad35e1a05a7da0"), "(Auto) Hé, Arnold !");
+        assert_eq!(sync_active(&data, &share).unwrap().as_deref(), Some("Partie 1"));
+        assert_eq!(progress_mission(&share, "Partie 1").as_deref(), Some("Hé, Arnold !"));
+
+        // The next mission: a new Partie 2 takes it, Partie 1 stays at Hé, Arnold !.
+        mk(&root.join("SARC0015~f3ad35e1a05a7da0"), "(Auto) Island Dreams");
+        assert_eq!(sync_active(&data, &share).unwrap().as_deref(), Some("Partie 2"));
+        assert_eq!(active(&data), Some((Kind::Progress, "Partie 2".into())));
+        let parts = list_progress(&share);
+        assert_eq!(parts.iter().map(|e| (e.name.as_str(), e.description.as_str())).collect::<Vec<_>>(), [
+            ("Partie 1", "Hé, Arnold !"),
+            ("Partie 2", "Island Dreams")
+        ]);
+        assert_eq!(progress_mission(&share, "Partie 2").as_deref(), Some("Island Dreams"));
+        assert_eq!(progress_mission(&share, "Partie 1").as_deref(), Some("Hé, Arnold !"));
+
+        // More of the same mission stays in Partie 2.
+        mk(&root.join("SARC0005~0000000000000005"), "Island Dreams");
+        assert_eq!(sync_active(&data, &share).unwrap().as_deref(), Some("Partie 2"));
+        assert_eq!(list_progress(&share).len(), 2);
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
     fn each_save_goes_into_progress_while_the_game_runs() {
         let base = std::env::temp_dir().join(format!("vta-vi-keep-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&base);
@@ -722,14 +835,14 @@ mod tests {
             step += 1;
             match step {
                 // A save being written (no manifest yet): nothing copied.
-                1 => mk(&sarc, 2, "Gone Fishing", false),
+                1 => mk(&sarc, 2, "Prologue", false),
                 // Committed, the old version gone: copied once it stayed the same for one look.
                 2 => {
                     std::fs::write(sarc.join("v2").join("manifest"), b"m").unwrap();
                     std::fs::remove_dir_all(sarc.join("v1")).unwrap();
                 }
                 // Another save, and the game ends at once: still copied.
-                4 => mk(&sarc, 3, "Later", true),
+                4 => mk(&sarc, 3, "(Auto) Prologue", true),
                 _ => {}
             }
             step < 4
@@ -738,17 +851,33 @@ mod tests {
         keep_progress(&data, &share, running, |l: &str| lines.borrow_mut().push(l.to_owned()));
         let lines = lines.into_inner();
         assert_eq!(lines.len(), 2, "{lines:?}");
-        assert!(lines[0].ends_with("Gone Fishing"), "{lines:?}");
+        assert!(lines[0].ends_with("Prologue"), "{lines:?}");
         let kept = progress_dir(&share).join("Partie 2").join("SARC0015~f3ad35e1a05a7da0");
         assert!(kept.join("v3").join("manifest").is_file());
         assert!(!kept.join("v2").exists() && !kept.join("v1").exists());
-        assert_eq!(list_progress(&share)[0].description, "Later");
+        assert_eq!(list_progress(&share)[0].description, "Prologue");
+        assert_eq!(list_progress(&share).len(), 1);
         let _ = std::fs::remove_dir_all(&base);
     }
 }
 
 #[cfg(test)]
 mod live_check {
+    /// The missions of this PC's real-progress saves, read only: run by hand with
+    /// `VTA_SHARE=<game>\Saves` (and `VTA_SNAPSHOT=<a copied Partie>` to compare its mission).
+    #[test]
+    #[ignore]
+    fn missions_of_this_pc() {
+        use super::*;
+        let share = PathBuf::from(std::env::var("VTA_SHARE").unwrap());
+        for e in list_progress(&share) {
+            println!("{} | kept: {:?} | its saves: {:?}", e.name, progress_mission(&share, &e.name), mission(&find_containers(&e.path)));
+        }
+        if let Ok(snap) = std::env::var("VTA_SNAPSHOT") {
+            println!("snapshot: {:?}", mission(&find_containers(Path::new(&snap))));
+        }
+    }
+
     /// Reads the save of the game on this PC (larp's data folder): run by hand.
     #[test]
     #[ignore]

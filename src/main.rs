@@ -29,7 +29,7 @@ use windows_sys::Win32::System::Registry::*;
 use windows_sys::Win32::System::SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX};
 use windows_sys::Win32::UI::HiDpi::*;
 use windows_sys::Win32::UI::WindowsAndMessaging::*;
-use windows_sys::Win32::UI::Input::KeyboardAndMouse::{VK_ESCAPE, VK_F11};
+use windows_sys::Win32::UI::Input::KeyboardAndMouse::{VK_ESCAPE, VK_F8, VK_F11};
 
 const ID_SERIES_X: i32 = 101;
 const ID_SERIES_S: i32 = 102;
@@ -1287,6 +1287,20 @@ static MODS_OWNER: std::sync::atomic::AtomicIsize = std::sync::atomic::AtomicIsi
 /// The Mods window's client size, in 96-dpi units.
 const MODS_SIZE: (i32, i32) = (680, 440);
 
+/// F8: hides the VI picture top right, or shows it again (`logo=0` / `logo=1` in the ini).
+fn toggle_logo(hwnd: HWND) {
+    // SAFETY: our own window's picture control.
+    unsafe {
+        let pic = GetDlgItem(hwnd, ID_LOGO);
+        if pic.is_null() {
+            return;
+        }
+        let show = IsWindowVisible(pic) == 0;
+        ShowWindow(pic, if show { SW_SHOW } else { SW_HIDE });
+        set_ini_key("logo", if show { "1" } else { "0" });
+    }
+}
+
 /// The look picked with Clair / Sombre: kept in the ini, given to the open windows at once.
 fn choose_theme(hwnd: HWND, dark: bool) {
     theme::set_dark(dark);
@@ -1611,6 +1625,9 @@ fn build_window(hwnd: HWND) {
         if let Some((bitmap, icon, _, _)) = logo::load((140.0 * s) as i32, (117.0 * s) as i32, bg) {
             let pic = control(hwnd, "STATIC", "", SS_BITMAP, R0, ID_LOGO, font);
             SendMessageW(pic, STM_SETIMAGE, IMAGE_BITMAP as WPARAM, bitmap as LPARAM);
+            if ini_get(&read_ini(), "logo") == Some("0") {
+                ShowWindow(pic, SW_HIDE);
+            }
             if !icon.is_null() {
                 SendMessageW(hwnd, WM_SETICON, ICON_BIG as WPARAM, icon as LPARAM);
                 SendMessageW(hwnd, WM_SETICON, ICON_SMALL as WPARAM, icon as LPARAM);
@@ -2096,6 +2113,11 @@ fn main() {
             // F11 (and Échap in full screen) wherever the focus is.
             if msg.message == WM_KEYDOWN && (msg.wParam == VK_F11 as WPARAM || (msg.wParam == VK_ESCAPE as WPARAM && is_full())) {
                 toggle_full(hwnd);
+                continue;
+            }
+            // F8 (secret): the VI picture hidden or shown again, kept in the ini.
+            if msg.message == WM_KEYDOWN && msg.wParam == VK_F8 as WPARAM {
+                toggle_logo(hwnd);
                 continue;
             }
             if IsDialogMessageW(hwnd, &msg) == 0 {
