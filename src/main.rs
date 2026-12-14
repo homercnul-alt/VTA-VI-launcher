@@ -1448,7 +1448,7 @@ fn restyle(hwnd: HWND) {
 fn open_mods(owner: HWND) {
     use std::sync::atomic::Ordering::Relaxed;
     if emulator_dir(&paths(&read_ini()).repo).is_none() {
-        message(owner, "Les mods marchent avec vodka et larp : ce launcher lance un autre émulateur.", true);
+        message(owner, "Les mods marchent avec skuza et larp : ce launcher lance un autre émulateur.", true);
         return;
     }
     let open = MODS_WINDOW.load(Relaxed);
