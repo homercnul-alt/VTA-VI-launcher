@@ -273,6 +273,18 @@ fn larp_env(c: &Choice, p: &Paths) -> Vec<(String, String)> {
     if let Some(n) = HW.get().and_then(|h| profiles::larp_pipeline_threads(h.threads, h.ram_mb)) {
         env.push(("LARP_PRELOAD_THREADS".into(), n.to_string()));
     }
+    // skuza makes its pipelines again after an update that changes its translation (0.8: ~88k at
+    // ~5 s of the driver each on an RX 6650 XT, hours before the menu). Lazy: only the drawn ones
+    // before the title, the rest when first needed (from the cache once made); and more compiles at
+    // once while it plays (its cap is 2 on 12 threads), at its below-normal priority. 0.8.1, 19/12:
+    // to the profile screen in ~5 min.
+    if is_vodka(&p.repo) {
+        env.push(("LARP_LAZY_PIPELINES".into(), "1".into()));
+        if let Some(n) = HW.get().map(|h| profiles::vodka_pipeline_threads(h.threads)) {
+            env.push(("LARP_PRELOAD_THREADS".into(), n.to_string()));
+            env.push(("LARP_IN_WORLD_PIPELINE_WORKERS".into(), n.to_string()));
+        }
+    }
     env.push(("LARP_PIPELINE_HOLD_PRIORITY".into(), "normal".into()));
     // Device-removed data (DRED): a GPU crash (0x887A0006, 2026-12-07) then names the command the
     // card stopped at, the faulting address and the title's program, in `logs\play.log`.

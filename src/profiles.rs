@@ -449,6 +449,12 @@ pub fn larp_pipeline_threads(threads: usize, ram_mb: u64) -> Option<usize> {
     (ram_mb > 0 && ram_mb <= 16 * 1024 && threads >= 8).then(|| (threads * 3 / 4).min(6))
 }
 
+/// How many pipelines skuza (vodka) compiles at once, before the title and while it plays: two
+/// thirds of the threads, 2 to 8 (larp's own AMD cap is 8; 8 of 12 left 2.7 GB free on 16 GB).
+pub fn vodka_pipeline_threads(threads: usize) -> usize {
+    (threads * 2 / 3).clamp(2, 8)
+}
+
 /// The version a larp package's `BUILD.txt` names on its first line (`LARP v1.1.11-amd - ...`).
 pub fn larp_version(build: &str) -> Option<(u32, u32, u32)> {
     let line = build.lines().next()?;
@@ -460,6 +466,14 @@ pub fn larp_version(build: &str) -> Option<(u32, u32, u32)> {
 #[cfg(test)]
 mod larp_tests {
     use super::*;
+
+    #[test]
+    fn vodka_compiles_two_thirds_of_the_threads_up_to_eight() {
+        assert_eq!(vodka_pipeline_threads(12), 8);
+        assert_eq!(vodka_pipeline_threads(16), 8);
+        assert_eq!(vodka_pipeline_threads(6), 4);
+        assert_eq!(vodka_pipeline_threads(2), 2);
+    }
 
     #[test]
     fn more_pipeline_compiles_only_where_larp_takes_four() {
