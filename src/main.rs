@@ -69,6 +69,8 @@ const ID_FUN_LABEL: i32 = 148;
 const ID_PROGRESS_LABEL: i32 = 149;
 const ID_PAD: i32 = 161;
 const ID_MODMENU: i32 = 162;
+// Ray tracing (`rt=0` in the ini: `LARP_RT=off`).
+const ID_RT: i32 = 189;
 // The Mods window (`mods`): its button on the main window, then its own controls.
 const ID_MODS: i32 = 163;
 const ID_LANG: i32 = 188;
@@ -285,6 +287,11 @@ fn larp_env(c: &Choice, p: &Paths) -> Vec<(String, String)> {
             env.push(("LARP_IN_WORLD_PIPELINE_WORKERS".into(), n.to_string()));
         }
     }
+    // Ray tracing off (`rt=0`, the Options box): rays against an empty structure. On skuza 0.8.1
+    // its pool grew to 1.5 GB in the city on an 8 GB card (8 fps, 19/12). `extra=` still wins.
+    if ini_get(&read_ini(), "rt") == Some("0") {
+        env.push(("LARP_RT".into(), "off".into()));
+    }
     env.push(("LARP_PIPELINE_HOLD_PRIORITY".into(), "normal".into()));
     // Device-removed data (DRED): a GPU crash (0x887A0006, 2026-12-07) then names the command the
     // card stopped at, the faulting address and the title's program, in `logs\play.log`.
@@ -386,7 +393,7 @@ fn copy_tree(from: &Path, to: &Path) -> std::io::Result<()> {
 }
 
 #[allow(clippy::too_many_arguments)]
-fn save_ini(c: &Choice, zen3: bool, lowgfx: bool, native: bool, discord_on: bool, rumble: bool, closeapps: bool, fsr4full: bool, modmenu: bool, p: &Paths) {
+fn save_ini(c: &Choice, zen3: bool, lowgfx: bool, native: bool, discord_on: bool, rumble: bool, closeapps: bool, fsr4full: bool, modmenu: bool, rt: bool, p: &Paths) {
     let text = format!(
         "console={}\r\ntier={}\r\npreload={}\r\ncompat={}\r\ndiag={}\r\nframegen={}\r\nzen3={}\r\nlowgfx={}\r\nnative={}\r\nrepo={}\r\ngame={}\r\n",
         if c.console == Console::SeriesS { "s" } else { "x" },
@@ -424,6 +431,7 @@ fn save_ini(c: &Choice, zen3: bool, lowgfx: bool, native: bool, discord_on: bool
     text.push_str(&format!("closeapps={}\r\n", u8::from(closeapps)));
     text.push_str(&format!("fsr4full={}\r\n", u8::from(fsr4full)));
     text.push_str(&format!("modmenu={}\r\n", u8::from(modmenu)));
+    text.push_str(&format!("rt={}\r\n", u8::from(rt)));
     text.push_str(&format!("fgx={}\r\n", c.fgx));
     let _ = std::fs::write(base_dir().join(ini_name()), text);
 }
@@ -723,7 +731,7 @@ fn play(hwnd: HWND) {
     let rumble = checked(hwnd, ID_RUMBLE);
     let closeapps = checked(hwnd, ID_CLOSEAPPS);
     let fsr4full = checked(hwnd, ID_FSR4_HISTORY);
-    save_ini(&c, use_zen3, lowgfx, native, checked(hwnd, ID_DISCORD), rumble, closeapps, fsr4full, checked(hwnd, ID_MODMENU), &p);
+    save_ini(&c, use_zen3, lowgfx, native, checked(hwnd, ID_DISCORD), rumble, closeapps, fsr4full, checked(hwnd, ID_MODMENU), checked(hwnd, ID_RT), &p);
     // The Zen 3 build (fat LTO, target-cpu=znver3: `cargo build --profile zen3`) where it was made and
     // this CPU runs it; else the release build.
     let exe = emulator_exe(&p.repo);
@@ -751,7 +759,7 @@ fn play(hwnd: HWND) {
         // in the ini (`game=`).
         let Some(game) = pick_game(hwnd) else { return };
         p.game = game;
-        save_ini(&c, use_zen3, lowgfx, native, checked(hwnd, ID_DISCORD), rumble, closeapps, fsr4full, checked(hwnd, ID_MODMENU), &p);
+        save_ini(&c, use_zen3, lowgfx, native, checked(hwnd, ID_DISCORD), rumble, closeapps, fsr4full, checked(hwnd, ID_MODMENU), checked(hwnd, ID_RT), &p);
     }
     if !p.game.is_file() {
         message(hwnd, &format!("Introuvable : {}\n\nMets le chemin de ton dump dans {} (game=...).", p.game.display(), ini_name()), true);
@@ -1795,6 +1803,7 @@ fn build_window(hwnd: HWND) {
         control(hwnd, "BUTTON", "FSR 4 complet (historique gardé : plus net, traînées possibles)", check, R0, ID_FSR4_HISTORY, font);
         control(hwnd, "BUTTON", "Mod menu grp (Z-ROX) en jeu (F4)", check, R0, ID_MODMENU, font);
         control(hwnd, "BUTTON", "Mods…", WS_TABSTOP, R0, ID_MODS, font);
+        control(hwnd, "BUTTON", "Ray tracing (reflets, ombres ; sans : + de VRAM libre)", check, R0, ID_RT, font);
         control(hwnd, "STATIC", "Thème :", SS_LEFT, R0, ID_THEME_LABEL, font);
         control(hwnd, "BUTTON", "Clair", BS_RADIOBUTTON as u32 | WS_TABSTOP | WS_GROUP, R0, ID_THEME_LIGHT, font);
         control(hwnd, "BUTTON", "Sombre", BS_RADIOBUTTON as u32 | WS_TABSTOP, R0, ID_THEME_DARK, font);
@@ -1842,6 +1851,8 @@ fn build_window(hwnd: HWND) {
     set_checked(hwnd, ID_FSR4_HISTORY, on("fsr4full"));
     // The grp menu started once in the world: off unless turned on ("modmenu=1").
     set_checked(hwnd, ID_MODMENU, on("modmenu"));
+    // Ray tracing: on unless turned off ("rt=0"); off frees up to ~1.5 GB of the card (0.8.1, 19/12).
+    set_checked(hwnd, ID_RT, ini_get(&ini, "rt") != Some("0"));
     // Discord: offered where VTA VI.ini has an Application ID (discord=...), on unless turned off.
     let discord_ok = ini_get(&ini, "discord").and_then(discord::client_id).is_some();
     set_checked(hwnd, ID_DISCORD, discord_ok && ini_get(&ini, "discordstatus") != Some("0"));
@@ -1916,7 +1927,7 @@ const LEFT: &[(i32, i32, i32, i32, i32)] = &[
     (ID_FGX_3, 224, 364, 56, 28),
     (ID_FGX_4, 284, 364, 56, 28),
     (ID_FGX_6, 344, 364, 60, 28),
-    (ID_GRP_OPTIONS, 0, 412, 420, 330),
+    (ID_GRP_OPTIONS, 0, 412, 420, 356),
     (ID_PRELOAD, 14, 444, 392, 26),
     (ID_COMPAT, 14, 470, 392, 26),
     (ID_DIAG, 14, 496, 392, 26),
@@ -1929,18 +1940,19 @@ const LEFT: &[(i32, i32, i32, i32, i32)] = &[
     (ID_FSR4_HISTORY, 14, 678, 392, 26),
     (ID_MODMENU, 14, 704, 280, 26),
     (ID_MODS, 300, 702, 106, 30),
-    (ID_THEME_LABEL, 4, 760, 60, 20),
-    (ID_THEME_LIGHT, 68, 756, 90, 28),
-    (ID_THEME_DARK, 164, 756, 90, 28),
-    (ID_LANG, 264, 756, 156, 28),
+    (ID_RT, 14, 730, 392, 26),
+    (ID_THEME_LABEL, 4, 786, 60, 20),
+    (ID_THEME_LIGHT, 68, 782, 90, 28),
+    (ID_THEME_DARK, 164, 782, 90, 28),
+    (ID_LANG, 264, 782, 156, 28),
 ];
 const LEFT_W: i32 = 420;
-const LEFT_H: i32 = 788;
+const LEFT_H: i32 = 814;
 /// From this client width (96-dpi units) the saves sit beside the settings instead of under them.
 const WIDE: i32 = 900;
 /// The narrow window: the settings, then the saves (at least this tall), then the bottom row.
 const NARROW_W: i32 = 460;
-const NARROW_SAVES_Y: i32 = 808;
+const NARROW_SAVES_Y: i32 = 834;
 const NARROW_SAVES_MIN: i32 = 220;
 const NARROW_H: i32 = NARROW_SAVES_Y + NARROW_SAVES_MIN + 60;
 /// The wide window's first size, and the smallest client size of any window.
