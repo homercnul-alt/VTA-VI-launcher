@@ -668,7 +668,7 @@ fn close_apps(hwnd: HWND, keep_discord: bool) -> bool {
         size_text(total),
         lines.join("\n")
     ));
-    let caption = w(&format!("{} : fermer les applis gourmandes", app_name()));
+    let caption = w(&format!("{} : fermer les applis inutiles", app_name()));
     // SAFETY: modal box over our window.
     let answer = unsafe { MessageBoxW(hwnd, ask.as_ptr(), caption.as_ptr(), MB_YESNOCANCEL | MB_ICONQUESTION) };
     if answer == IDCANCEL {
@@ -1799,7 +1799,7 @@ fn build_window(hwnd: HWND) {
         control(hwnd, "BUTTON", "Pipelines natifs xmem (expérimental : shaders manquants)", check, R0, ID_NATIVE, font);
         control(hwnd, "BUTTON", "Statut Discord « Joue à GTA VI » (avec le logo)", check, R0, ID_DISCORD, font);
         control(hwnd, "BUTTON", "Vibrations de la manette", check, R0, ID_RUMBLE, font);
-        control(hwnd, "BUTTON", "Fermer les applis gourmandes avant de jouer (RAM, VRAM)", check, R0, ID_CLOSEAPPS, font);
+        control(hwnd, "BUTTON", "Fermer les applis inutiles avant de jouer (RAM, VRAM)", check, R0, ID_CLOSEAPPS, font);
         control(hwnd, "BUTTON", "FSR 4 complet (historique gardé : plus net, traînées possibles)", check, R0, ID_FSR4_HISTORY, font);
         control(hwnd, "BUTTON", "Mod menu grp (Z-ROX) en jeu (F4)", check, R0, ID_MODMENU, font);
         control(hwnd, "BUTTON", "Mods…", WS_TABSTOP, R0, ID_MODS, font);

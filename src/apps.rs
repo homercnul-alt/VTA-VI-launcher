@@ -1,6 +1,7 @@
-//! "Fermer les applis gourmandes": before the game starts, the apps of a list that hold the PC's
-//! memory and the card's (browsers, other launchers, music, cloud sync) are asked to close the way
-//! their own close button does; what is left of them without a window afterwards is ended.
+//! "Fermer les applis inutiles": before the game starts, every app with a window open and the
+//! background apps of a list that hold the PC's memory and the card's (browsers, other launchers,
+//! music, cloud sync), except the important ones ([`PROTECTED`], [`IMPORTANT`]), are asked to close
+//! the way their own close button does; what is left of them without a window afterwards is ended.
 //! A process that still shows a window (a "leave the page?" question) is left alone.
 
 use std::time::{Duration, Instant};
@@ -14,7 +15,8 @@ use windows_sys::Win32::System::Threading::{
     WaitForSingleObject,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    EnumWindows, GW_OWNER, GetWindow, GetWindowThreadProcessId, IsWindowVisible, PostMessageW, WM_CLOSE,
+    EnumWindows, GW_OWNER, GetWindow, GetWindowTextLengthW, GetWindowThreadProcessId, IsWindowVisible, PostMessageW,
+    WM_CLOSE,
 };
 
 /// Closed by default: each one's file name, lower case, and the name shown.
@@ -52,7 +54,9 @@ pub const DEFAULT: [(&str, &str); 27] = [
 
 /// Never closed, even when `close=` names them: Windows' own, the game and the emulator, this
 /// launcher, what the launcher itself starts (Lossless Scaling through Steam), and Claude.
-const PROTECTED: [&str; 22] = [
+const PROTECTED: [&str; 24] = [
+    "vodka.exe",
+    "larp.exe",
     "system",
     "registry",
     "smss.exe",
@@ -77,6 +81,57 @@ const PROTECTED: [&str; 22] = [
     "claude.exe",
 ];
 
+/// Never closed for having a window open (the ini's `close=` can still name them): Windows' shell
+/// and security, the graphics driver's software, controller and audio tools, recording, terminals.
+const IMPORTANT: [&str; 46] = [
+    "applicationframehost.exe",
+    "textinputhost.exe",
+    "startmenuexperiencehost.exe",
+    "searchhost.exe",
+    "searchapp.exe",
+    "shellexperiencehost.exe",
+    "shellhost.exe",
+    "lockapp.exe",
+    "sihost.exe",
+    "ctfmon.exe",
+    "runtimebroker.exe",
+    "taskhostw.exe",
+    "dllhost.exe",
+    "rundll32.exe",
+    "securityhealthsystray.exe",
+    "securityhealthservice.exe",
+    "msmpeng.exe",
+    "smartscreen.exe",
+    "taskmgr.exe",
+    "systemsettings.exe",
+    "radeonsoftware.exe",
+    "amdrsserv.exe",
+    "amdrssrcext.exe",
+    "atieclxx.exe",
+    "amdow.exe",
+    "cncmd.exe",
+    "nvcontainer.exe",
+    "nvidia app.exe",
+    "nvidia share.exe",
+    "ds4windows.exe",
+    "dsx.exe",
+    "dualsensex.exe",
+    "x360ce.exe",
+    "voicemeeter.exe",
+    "voicemeeterpro.exe",
+    "voicemeeter8.exe",
+    "voicemeeter8x64.exe",
+    "obs64.exe",
+    "obs32.exe",
+    "windowsterminal.exe",
+    "openconsole.exe",
+    "cmd.exe",
+    "powershell.exe",
+    "pwsh.exe",
+    "mintty.exe",
+    "bash.exe",
+];
+
 /// `close=a.exe;b.exe` or `keep=...` of the ini: file names, lower case, `.exe` added.
 pub fn parse_names(list: Option<&str>) -> Vec<String> {
     list.unwrap_or("")
@@ -98,6 +153,39 @@ pub fn wanted(exe: &str, extra: &[String], keep: &[String], keep_discord: bool) 
         return false;
     }
     DEFAULT.iter().any(|(n, _)| *n == e) || extra.contains(&e)
+}
+
+/// Whether a process of file name `exe` with a window open is closed as unused: not protected,
+/// not important, not this launcher, not kept by the ini, not Discord while its status is used.
+pub fn unused(exe: &str, keep: &[String], keep_discord: bool) -> bool {
+    let e = exe.to_ascii_lowercase();
+    !(PROTECTED.contains(&e.as_str())
+        || IMPORTANT.contains(&e.as_str())
+        || e.starts_with("vta vi")
+        || keep.contains(&e)
+        || (keep_discord && e.starts_with("discord")))
+}
+
+/// The processes with a visible top-level window that has a title (the apps open on the desktop).
+fn with_open_window() -> Vec<u32> {
+    unsafe extern "system" fn each(hwnd: HWND, lparam: LPARAM) -> windows_sys::core::BOOL {
+        // SAFETY: `lparam` is the Vec below, alive for the whole `EnumWindows` call.
+        unsafe {
+            let out = &mut *(lparam as *mut Vec<u32>);
+            if IsWindowVisible(hwnd) != 0 && GetWindow(hwnd, GW_OWNER).is_null() && GetWindowTextLengthW(hwnd) > 0 {
+                let mut pid = 0u32;
+                GetWindowThreadProcessId(hwnd, &mut pid);
+                if pid != 0 && !out.contains(&pid) {
+                    out.push(pid);
+                }
+            }
+        }
+        1
+    }
+    let mut out: Vec<u32> = Vec::new();
+    // SAFETY: the callback only reads windows and writes into `out`, which outlives the call.
+    unsafe { EnumWindows(Some(each), &mut out as *mut Vec<u32> as LPARAM) };
+    out
 }
 
 /// The name shown for `exe`.
@@ -178,15 +266,18 @@ fn ram_of(pid: u32) -> u64 {
     }
 }
 
-/// Every running process `wanted` names (not this one).
+/// Every running process `wanted` names, and every one with a window open that is [`unused`]
+/// (not this one, nor the process that started it).
 pub fn find(extra: &[String], keep: &[String], keep_discord: bool) -> Vec<Found> {
     let me = std::process::id();
-    let mut out = Vec::new();
+    let windowed = with_open_window();
+    // (pid, parent, file name) of every process.
+    let mut all: Vec<(u32, u32, String)> = Vec::new();
     // SAFETY: a snapshot walked with an entry of the right size, closed by `Handle`.
     unsafe {
         let snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
         if snap.is_null() || snap as isize == -1 {
-            return out;
+            return Vec::new();
         }
         let snap = Handle(snap);
         let mut e: PROCESSENTRY32W = std::mem::zeroed();
@@ -194,14 +285,20 @@ pub fn find(extra: &[String], keep: &[String], keep_discord: bool) -> Vec<Found>
         let mut more = Process32FirstW(snap.0, &mut e) != 0;
         while more {
             let len = e.szExeFile.iter().position(|&c| c == 0).unwrap_or(e.szExeFile.len());
-            let exe = String::from_utf16_lossy(&e.szExeFile[..len]);
-            if e.th32ProcessID != me && e.th32ProcessID != 0 && wanted(&exe, extra, keep, keep_discord) {
-                out.push(Found { pid: e.th32ProcessID, exe, ram: ram_of(e.th32ProcessID) });
-            }
+            all.push((e.th32ProcessID, e.th32ParentProcessID, String::from_utf16_lossy(&e.szExeFile[..len])));
             more = Process32NextW(snap.0, &mut e) != 0;
         }
     }
-    out
+    let parent = all.iter().find(|(pid, ..)| *pid == me).map_or(0, |(_, parent, _)| *parent);
+    all.into_iter()
+        .filter(|(pid, _, exe)| {
+            *pid != me
+                && *pid != 0
+                && *pid != parent
+                && (wanted(exe, extra, keep, keep_discord) || (windowed.contains(pid) && unused(exe, keep, keep_discord)))
+        })
+        .map(|(pid, _, exe)| Found { pid, exe, ram: ram_of(pid) })
+        .collect()
 }
 
 /// The visible top-level windows (not owned by another) of the processes `pids`.
@@ -320,6 +417,32 @@ mod tests {
         assert!(!wanted("Discord.exe", &none, &none, false));
     }
 
+
+    #[test]
+    fn what_is_closed_for_having_a_window() {
+        let none: Vec<String> = Vec::new();
+        // Any app open on the desktop.
+        for p in ["notepad.exe", "Code.exe", "vm-app.exe", "Photos.exe"] {
+            assert!(unused(p, &none, true), "{p}");
+        }
+        // Never: Windows, the emulators, this launcher, Claude, the driver's software, controller
+        // tools, recording, terminals; the ini's keep=; Discord while its status is shown.
+        for p in ["explorer.exe", "vodka.exe", "larp.exe", "VTA VI skuza.exe", "claude.exe", "RadeonSoftware.exe", "DSX.exe", "obs64.exe", "WindowsTerminal.exe", "steam.exe"] {
+            assert!(!unused(p, &none, true), "{p}");
+        }
+        assert!(!unused("notepad.exe", &parse_names(Some("notepad")), true));
+        assert!(!unused("Discord.exe", &none, true));
+        assert!(unused("Discord.exe", &none, false));
+    }
+
+    /// What JOUER would offer to close on this PC now (closes nothing): `cargo test -- --ignored lists`.
+    #[test]
+    #[ignore]
+    fn lists_what_would_be_closed_here() {
+        for (name, ram, n) in summary(&find(&[], &[], true)) {
+            println!("would close: {name} ({} MB, {n} process(es))", ram >> 20);
+        }
+    }
     #[test]
     fn summary_per_app() {
         let f = |pid, exe: &str, ram| Found { pid, exe: exe.into(), ram };
