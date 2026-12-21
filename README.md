@@ -1,101 +1,104 @@
 # VTA VI
 
-Un launcher Windows pour jouer à la version console de GTA VI sur PC avec un émulateur :
-**skuza** (le principal), **larp**, **VIctory** ou **Darner**. Il prépare tout avant de lancer le
-jeu : profil console, frame generation, saves, temps de jeu, mods et statut Discord.
+A Windows launcher for playing the console version of GTA VI on PC through an emulator:
+**skuza** (the main one), **larp**, **VIctory** or **Darner**. It sets everything up before
+starting the game: console profile, frame generation, saves, play time, mods and Discord status.
 
-> **Aucun fichier du jeu n'est fourni.** Ni ici ni dans le setup. Il te faut ta propre copie du jeu.
+> **No game files are included**, here or in the installer. You need your own copy of the game.
 
-## Ce qu'il fait
+The launcher's interface is in French; the button names below are given as they appear in it.
 
-- **Un bouton JOUER** : lance l'émulateur avec les bons réglages, dans sa propre fenêtre console.
-- **Profils console** : Xbox Series X ou Series S (plus rapide).
-- **Niveau du PC** : Low end, Mid end, High end ou Ma config.
-- **Frame generation** : FSR 3, DLSS FG ou Lossless, en X2, X3, X4 ou X6 (X6 avec MVFG sur skuza).
-- **Saves** : plusieurs parties séparées (Nouvelle partie, Charger, Ajouter une save, Supprimer),
-  avec le temps de jeu de chaque launcher.
-- **Mods** : la fenêtre « Mods… » liste les mods (`.dll`, `.asi`) et les plugins/scripts VISE
-  (`.asi`, `.luau`), les active ou désactive, et en ajoute depuis un fichier ou une archive
-  (`.zip`, `.7z`, `.rar`).
-- **Fermer les applis inutiles** : avant de jouer, ferme ce qui prend de la RAM et de la VRAM
-  (navigateurs, autres launchers…), mais jamais Windows, l'émulateur, Steam, Discord, les outils
-  de la carte graphique ou de la manette, OBS ni les terminaux. La liste s'affiche avant de fermer
-  quoi que ce soit.
-- **Statut Discord** « Joue à GTA VI », avec le logo.
-- **Thème** clair ou sombre, et choix de la langue du jeu.
+## Features
 
-## Configuration conseillée
+- **One PLAY button** (« JOUER »): starts the emulator with the right settings, in its own console
+  window.
+- **Console profiles**: Xbox Series X, or Series S (faster).
+- **PC tier**: Low end, Mid end, High end or « Ma config » (your own settings).
+- **Frame generation**: FSR 3, DLSS FG or Lossless, at X2, X3, X4 or X6 (X6 uses MVFG on skuza).
+- **Saves**: several separate playthroughs (new game, load, add a save, delete), with the play time
+  of each launcher.
+- **Mods**: the « Mods… » window lists mods (`.dll`, `.asi`) and VISE plugins and scripts (`.asi`,
+  `.luau`), turns them on or off, and adds new ones from a file or an archive (`.zip`, `.7z`,
+  `.rar`).
+- **Close unused apps**: before playing, closes what takes RAM and VRAM (browsers, other
+  launchers…), but never Windows itself, the emulator, Steam, Discord, the graphics card's or
+  controller's software, OBS or terminals. The list is shown before anything is closed.
+- **Discord status** "Playing GTA VI", with the logo.
+- **Light or dark theme**, and a choice of the game's language.
 
-- Windows 10 ou 11, 64 bits.
-- Carte graphique AMD RX 6000 ou plus, ou NVIDIA RTX, avec au moins 8 Go de VRAM.
-- 16 Go de RAM.
+## Recommended setup
+
+- Windows 10 or 11, 64-bit.
+- AMD RX 6000 series or newer, or NVIDIA RTX, with at least 8 GB of VRAM.
+- 16 GB of RAM.
 
 ## Installation
 
-1. Télécharge `VTA VI Setup.exe` dans les [Releases](../../releases).
-2. Lance-le : il installe le launcher et l'émulateur skuza, puis crée un raccourci « VTA VI (skuza) ».
-3. Choisis `game_scarlett_master.exe` dans le dossier de ton jeu : le setup te le propose, sinon
-   le launcher le demande au premier « JOUER ».
+1. Download `VTA VI Setup.exe` from the [Releases](../../releases).
+2. Run it: it installs the launcher and the skuza emulator, and creates a « VTA VI (skuza) »
+   shortcut.
+3. Pick `game_scarlett_master.exe` in your game's folder: the installer offers to do it, otherwise
+   the launcher asks on the first PLAY.
 
-## Le nom du fichier compte
+## The file name matters
 
-Le launcher prend ses réglages d'après son propre nom :
+The launcher reads its settings based on its own file name:
 
-| Fichier | Réglages | Temps de jeu |
+| File | Settings | Play time |
 |---|---|---|
 | `VTA VI skuza.exe` | `VTA VI skuza.ini` | `VTA VI skuza temps de jeu.txt` |
 | `VTA VI.exe` | `VTA VI.ini` | `VTA VI temps de jeu.txt` |
 
-Si tu renommes l'exe, il ne retrouve plus ses réglages ni ton temps de jeu. Renomme aussi le
-`.ini` et le fichier de temps de jeu, ou garde le nom d'origine.
+If you rename the exe, it no longer finds its settings or your play time. Rename the `.ini` and the
+play time file too, or keep the original name.
 
 ## Options
 
-| Option | Effet |
+| Option | Effect |
 |---|---|
-| Ray tracing | Reflets et ombres. Décoché : jusqu'à ~1,5 Go de VRAM libéré, utile sur les cartes de 8 Go. |
-| Préparer les shaders avant de jouer | Compile les shaders d'abord (~5 min) au lieu de pendant le jeu. |
-| Graphismes réduits | Moins de distance d'affichage, d'herbe et de reflets, pour plus de fps. |
-| FSR 4 complet | Image plus nette, des traînées sont possibles. |
-| Version optimisée Zen 3 | Pour les Ryzen 5000 et plus récents. |
-| Mode compatibilité | Plus lent, à essayer si le jeu plante. |
-| Plein écran (F11) | Démarre en plein écran. |
-| Vibrations de la manette | Active les vibrations. |
+| Ray tracing | Reflections and shadows. Off: frees up to ~1.5 GB of VRAM, useful on 8 GB cards. |
+| Prepare shaders before playing | Compiles shaders first (~5 min) instead of during play. |
+| Reduced graphics | Shorter draw distance, less grass and fewer reflections, for more fps. |
+| Full FSR 4 | Sharper image; trails may appear. |
+| Zen 3 optimized build | For Ryzen 5000 and newer. |
+| Compatibility mode | Slower; try it if the game crashes. |
+| Fullscreen (F11) | Starts in fullscreen. |
+| Controller rumble | Turns rumble on. |
 
-## En jeu (skuza)
+## In game (skuza)
 
-| Touche | Effet |
+| Key | Effect |
 |---|---|
-| F9 | Panneau de performances (fps, VRAM). |
-| F10 | Réglages en direct (upscaler, détail des textures…). |
-| F11 | Plein écran. |
+| F9 | Performance panel (fps, VRAM). |
+| F10 | Live settings (upscaler, texture detail…). |
+| F11 | Fullscreen. |
 
-À éviter : changer le mode de l'upscaler dans F10 en pleine partie. Chaque changement prend
-~1,5 Go de VRAM de plus, ce qui peut faire chuter les fps.
+Avoid changing the upscaler mode in F10 mid-game: each change takes about 1.5 GB more VRAM, which
+can make the frame rate drop.
 
-## Réglages avancés (`.ini`)
+## Advanced settings (`.ini`)
 
-| Clé | Rôle |
+| Key | Purpose |
 |---|---|
-| `repo=` | Dossier de l'émulateur. |
-| `game=` | Chemin de `game_scarlett_master.exe`. |
-| `extra=` | Variables en plus pour l'émulateur, séparées par `;` (ex. `LARP_TEXTURE_DETAIL=1`). |
-| `keep=` | Applis à ne jamais fermer, séparées par `;` (ex. `keep=Spotify;notepad`). |
-| `rt=` | `1` ray tracing activé, `0` désactivé. |
+| `repo=` | The emulator's folder. |
+| `game=` | Path to `game_scarlett_master.exe`. |
+| `extra=` | Extra variables for the emulator, separated by `;` (e.g. `LARP_TEXTURE_DETAIL=1`). |
+| `keep=` | Apps never to close, separated by `;` (e.g. `keep=Spotify;notepad`). |
+| `rt=` | `1` ray tracing on, `0` off. |
 
-## Compiler
+## Building
 
-Il faut [Rust](https://rustup.rs) 1.85 ou plus récent.
+You need [Rust](https://rustup.rs) 1.85 or newer.
 
 ```powershell
 cargo build --release
 cargo test --release
 ```
 
-L'exe est dans `target\release\vta-vi.exe`. Renomme-le en `VTA VI skuza.exe` (ou un autre nom en
-`VTA VI…`) à côté de ton `.ini`.
+The exe is `target\release\vta-vi.exe`. Rename it to `VTA VI skuza.exe` (or another name starting
+with `VTA VI`) next to your `.ini`.
 
-## Crédits
+## Credits
 
-- Les émulateurs appartiennent à leurs auteurs : skuza (vodka) par skuza-oss, larp, VIctory et Darner.
-- Ce launcher n'est lié ni à Rockstar Games ni à Take-Two.
+- The emulators belong to their authors: skuza (vodka) by skuza-oss, larp, VIctory and Darner.
+- This launcher is not affiliated with Rockstar Games or Take-Two.
