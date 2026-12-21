@@ -1,7 +1,7 @@
 //! « EN LIGNE » : SixM, the multiplayer platform (PlaySixM). SixM is its own launcher: it signs the player
 //! in, prepares its own copy of the emulator and joins the server, so this only finds it and starts it.
-//! Its installer (`SixM.nsi`) puts it in `%LOCALAPPDATA%\Programs\SixM` and records `InstallLocation` under
-//! an Uninstall key of HKCU whose `DisplayName` is « SixM »; `sixm=` in the ini overrides both.
+//! Its installer puts it in `%LOCALAPPDATA%\Programs\SixM Launcher` (0.2.44) and records `InstallLocation` under
+//! an Uninstall key of HKCU named « SixM Launcher » (« SixM » in its source); `sixm=` in the ini overrides both.
 
 use std::path::{Path, PathBuf};
 use windows_sys::Win32::Foundation::ERROR_SUCCESS;
@@ -13,6 +13,8 @@ use windows_sys::Win32::System::Registry::{
 pub const DOWNLOAD_PAGE: &str = "https://github.com/PlaySixM/launcher/releases/latest";
 
 const EXE: &str = "SixM.exe";
+/// Its folders under `%LOCALAPPDATA%\Programs`, and the names of its Uninstall entries.
+const DEFAULT_DIRS: [&str; 2] = ["SixM Launcher", "SixM"];
 const UNINSTALL: &str = r"Software\Microsoft\Windows\CurrentVersion\Uninstall";
 
 /// SixM's launcher: the ini's choice if it names a file that exists, else the installed one.
@@ -31,7 +33,9 @@ fn pick(ini_choice: Option<&str>, installed: &[PathBuf], local_app_data: Option<
     }
     candidates.extend(installed.iter().map(|d| d.join(EXE)));
     if let Some(l) = local_app_data {
-        candidates.push(l.join("Programs").join("SixM").join(EXE));
+        for name in DEFAULT_DIRS {
+            candidates.push(l.join("Programs").join(name).join(EXE));
+        }
     }
     candidates.into_iter().find(|p| p.is_file())
 }
@@ -44,7 +48,7 @@ fn w(s: &str) -> Vec<u16> {
     s.encode_utf16().chain(std::iter::once(0)).collect()
 }
 
-/// `InstallLocation` of every HKCU Uninstall entry named « SixM ».
+/// `InstallLocation` of every HKCU Uninstall entry named like SixM's.
 fn installed_dirs() -> Vec<PathBuf> {
     let mut out = Vec::new();
     let mut key: HKEY = std::ptr::null_mut();
@@ -74,7 +78,7 @@ fn installed_dirs() -> Vec<PathBuf> {
         }
         let sub = String::from_utf16_lossy(&name[..len as usize]);
         let path = format!(r"{UNINSTALL}\{sub}");
-        if read_string(&path, "DisplayName").as_deref().map(str::trim) == Some("SixM")
+        if read_string(&path, "DisplayName").is_some_and(|n| DEFAULT_DIRS.contains(&n.trim()))
             && let Some(dir) = read_string(&path, "InstallLocation").filter(|d| !d.trim().is_empty())
         {
             out.push(PathBuf::from(dir.trim().trim_matches('"')));
@@ -125,7 +129,7 @@ mod tests {
         let ini = dir("ini");
         let installed = dir("installed");
         let local = dir("local");
-        let default = local.join("Programs").join("SixM");
+        let default = local.join("Programs").join("SixM Launcher");
         std::fs::create_dir_all(&default).unwrap();
 
         assert_eq!(pick(None, &[installed.clone()], Some(&local)), None);
@@ -147,5 +151,18 @@ mod tests {
         for d in [ini, installed, local] {
             let _ = std::fs::remove_dir_all(d);
         }
+    }
+}
+
+#[cfg(test)]
+mod here {
+    /// On a PC with SixM installed: `cargo test --release -- --ignored finds_installed_sixm --nocapture`.
+    #[test]
+    #[ignore]
+    fn finds_installed_sixm() {
+        let found = super::installed_dirs();
+        println!("installed: {found:?}");
+        println!("exe: {:?}", super::sixm_exe(None));
+        assert!(super::sixm_exe(None).is_some());
     }
 }
