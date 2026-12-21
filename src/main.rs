@@ -8,6 +8,7 @@ mod gamesettings;
 mod logo;
 mod modmenu;
 mod mods;
+mod online;
 mod skin;
 mod theme;
 mod lsfg;
@@ -58,6 +59,7 @@ const ID_FGX_4: i32 = 158;
 const ID_FGX_6: i32 = 159;
 const ID_PLAY: i32 = 131;
 const ID_QUIT: i32 = 132;
+const ID_ONLINE: i32 = 190;
 const ID_SAVE_LIST: i32 = 141;
 const ID_SAVE_ADD: i32 = 142;
 const ID_SAVE_USE: i32 = 143;
@@ -706,6 +708,49 @@ fn close_apps(hwnd: HWND, keep_discord: bool) -> bool {
 
 /// What JOUER opens in the Sonic look (F4) instead of the game.
 const SONIC_VIDEO: &str = "https://www.youtube.com/watch?v=E4WlUXrJgy4";
+
+fn shell_open(hwnd: HWND, target: &str, dir: Option<&Path>) -> bool {
+    let (verb, file) = (w("open"), w(target));
+    let dir = dir.map(|d| w(&d.to_string_lossy()));
+    // SAFETY: NUL-terminated strings; Windows opens the file or link.
+    let r = unsafe {
+        windows_sys::Win32::UI::Shell::ShellExecuteW(
+            hwnd,
+            verb.as_ptr(),
+            file.as_ptr(),
+            std::ptr::null(),
+            dir.as_ref().map_or(std::ptr::null(), |d| d.as_ptr()),
+            SW_SHOWNORMAL,
+        )
+    };
+    r as usize > 32
+}
+
+/// EN LIGNE: starts SixM, which signs in, prepares its own copy of the emulator and joins the server.
+fn play_online(hwnd: HWND) {
+    let ini = read_ini();
+    let Some(exe) = online::sixm_exe(ini_get(&ini, "sixm")) else {
+        if ask(
+            hwnd,
+            "SixM n'est pas installé.\n\n\
+             SixM est le mode en ligne : il a son propre launcher, ton compte SixM et ses serveurs \
+             (SixM Online). Installe-le depuis sa page, puis reviens cliquer sur EN LIGNE.\n\n\
+             Ouvrir la page de téléchargement de SixM ?",
+        ) {
+            shell_open(hwnd, online::DOWNLOAD_PAGE, None);
+        }
+        return;
+    };
+    if checked(hwnd, ID_CLOSEAPPS) && !close_apps(hwnd, checked(hwnd, ID_DISCORD)) {
+        return;
+    }
+    if !shell_open(hwnd, &exe.to_string_lossy(), exe.parent()) {
+        message(hwnd, &format!("SixM ne s'est pas lancé : {}", exe.display()), true);
+        return;
+    }
+    // SAFETY: our own window; SixM takes over from here.
+    unsafe { ShowWindow(hwnd, SW_MINIMIZE) };
+}
 
 fn play(hwnd: HWND) {
     if skin::sonic() {
@@ -1825,6 +1870,7 @@ fn build_window(hwnd: HWND) {
         control(hwnd, "BUTTON", "Plein écran (F11)", WS_TABSTOP | WS_GROUP, R0, ID_FULLSCREEN, font);
         control(hwnd, "BUTTON", "JOUER", BS_DEFPUSHBUTTON as u32 | WS_TABSTOP, R0, ID_PLAY, font);
         control(hwnd, "BUTTON", "Quitter", WS_TABSTOP, R0, ID_QUIT, font);
+        control(hwnd, "BUTTON", "EN LIGNE (SixM)", WS_TABSTOP, R0, ID_ONLINE, font);
     }
     sync_progress(hwnd);
     refresh_saves(hwnd);
@@ -1954,7 +2000,9 @@ const WIDE: i32 = 900;
 const NARROW_W: i32 = 460;
 const NARROW_SAVES_Y: i32 = 834;
 const NARROW_SAVES_MIN: i32 = 220;
-const NARROW_H: i32 = NARROW_SAVES_Y + NARROW_SAVES_MIN + 60;
+const NARROW_H: i32 = NARROW_SAVES_Y + NARROW_SAVES_MIN + 60 + ONLINE_ROW;
+/// The narrow window's row for EN LIGNE, between the saves and the bottom row.
+const ONLINE_ROW: i32 = 44;
 /// The wide window's first size, and the smallest client size of any window.
 const WIDE_START: (i32, i32) = (1100, 840);
 const MIN_CLIENT: (i32, i32) = (NARROW_W, LEFT_H + 64);
@@ -1986,8 +2034,8 @@ fn layout(hwnd: HWND) {
         let sx = x0 + LEFT_W + 24;
         (x0, y0, sx, y0, x0 + bw - sx, bh - 50, x0 + bw, y0 + bh - 36)
     } else {
-        let sh = (ch - 60 - NARROW_SAVES_Y).max(NARROW_SAVES_MIN);
-        (20, 12, 20, NARROW_SAVES_Y, LEFT_W, sh, 20 + LEFT_W, NARROW_SAVES_Y + sh + 12)
+        let sh = (ch - 60 - ONLINE_ROW - NARROW_SAVES_Y).max(NARROW_SAVES_MIN);
+        (20, 12, 20, NARROW_SAVES_Y, LEFT_W, sh, 20 + LEFT_W, NARROW_SAVES_Y + sh + 12 + ONLINE_ROW)
     };
     for &(id, x, y, wd, ht) in LEFT {
         put(id, lx + x, ly + y, wd, ht);
@@ -2022,6 +2070,11 @@ fn layout(hwnd: HWND) {
     put(ID_QUIT, right - 104, by, 104, 36);
     put(ID_PLAY, right - 260, by - 6, 144, 46);
     put(ID_FULLSCREEN, right - 420, by, 148, 36);
+    if cw >= WIDE {
+        put(ID_ONLINE, right - 580, by, 152, 36);
+    } else {
+        put(ID_ONLINE, right - LEFT_W, by - ONLINE_ROW, LEFT_W, 36);
+    }
     // SAFETY: our own window.
     unsafe {
         RedrawWindow(hwnd, std::ptr::null(), std::ptr::null_mut(), RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN);
@@ -2127,6 +2180,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
             }
             match (wparam & 0xffff) as i32 {
                 ID_PLAY => play(hwnd),
+                ID_ONLINE => play_online(hwnd),
                 ID_SAVE_ADD => add_save(hwnd),
                 ID_SAVE_NEW => new_game(hwnd),
                 ID_SAVE_USE => use_save(hwnd),
