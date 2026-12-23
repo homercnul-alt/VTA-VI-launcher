@@ -76,6 +76,7 @@ const ID_RT: i32 = 189;
 // The Mods window (`mods`): its button on the main window, then its own controls.
 const ID_MODS: i32 = 163;
 const ID_LANG: i32 = 188;
+const ID_FPS: i32 = 191;
 const ID_M_INFO: i32 = 181;
 const ID_M_LIST: i32 = 182;
 const ID_M_ADD: i32 = 183;
@@ -118,8 +119,12 @@ fn app_name() -> String {
     std::env::current_exe()
         .ok()
         .and_then(|p| p.file_stem().map(|s| s.to_string_lossy().into_owned()))
-        .filter(|s| s.starts_with("VTA VI"))
+        .filter(|s| is_launcher_name(s))
         .unwrap_or_else(|| "VTA VI".to_owned())
+}
+
+fn is_launcher_name(stem: &str) -> bool {
+    stem.starts_with("VTA VI") || stem == "VTA more better"
 }
 
 fn ini_name() -> String {
@@ -134,7 +139,13 @@ fn w(s: &str) -> Vec<u16> {
 
 /// The play time counted so far ([`playtime`]), beside the launcher.
 fn playtime_file() -> PathBuf {
-    base_dir().join(format!("{} temps de jeu.txt", app_name()))
+    base_dir().join(format!("{} temps de jeu.txt", playtime_name(&app_name())))
+}
+
+/// Whose play time a launcher shows and adds to: "VTA more better" plays skuza's saves, so its
+/// hours are skuza's too.
+fn playtime_name(app: &str) -> &str {
+    if app == "VTA more better" { "VTA VI skuza" } else { app }
 }
 
 /// Where the launcher lives; the default paths are beside it.
@@ -231,6 +242,43 @@ fn is_vodka(repo: &Path) -> bool {
         || std::fs::read_to_string(repo.join("apps").join("larp").join("Cargo.toml")).is_ok_and(|t| t.contains("name = \"vodka\""))
 }
 
+/// A larp-more-better source tree (a fork of larp, `larp.exe`): it alone has larp's settings registry
+/// as a crate of its own.
+fn is_more_better(repo: &Path) -> bool {
+    repo.join("apps").join("larp").join("Cargo.toml").is_file()
+        && repo.join("crates").join("larp-settings-core").join("Cargo.toml").is_file()
+}
+
+/// larp-more-better's data folder, beside the shared one: its settings are its own (its guide says
+/// not to give it another build's `settings.ini`), the title's `saves` and `storage` are the shared
+/// ones, through junctions. An error rather than a game started without the user's saves.
+fn more_better_data(shared: &Path) -> Result<PathBuf, String> {
+    let own = shared.with_file_name("data-more-better");
+    let title = own.join("7952987A");
+    std::fs::create_dir_all(&title).map_err(|e| format!("{} : {e}", title.display()))?;
+    for part in ["saves", "storage"] {
+        let (link, target) = (title.join(part), shared.join("7952987A").join(part));
+        std::fs::create_dir_all(&target).map_err(|e| format!("{} : {e}", target.display()))?;
+        let same = |a: &Path, b: &Path| matches!((a.canonicalize(), b.canonicalize()), (Ok(a), Ok(b)) if a == b);
+        if same(&link, &target) {
+            continue;
+        }
+        // An empty folder or a dead junction goes; a folder with files in it stays, and is an error.
+        let _ = std::fs::remove_dir(&link);
+        let made = std::process::Command::new("cmd")
+            .args(["/d", "/c", "mklink", "/J"])
+            .arg(&link)
+            .arg(&target)
+            .creation_flags(CREATE_NO_WINDOW)
+            .output();
+        if !same(&link, &target) {
+            let why = made.map_or_else(|e| e.to_string(), |o| String::from_utf8_lossy(&o.stderr).trim().to_owned());
+            return Err(format!("{} ne mène pas à {} ({why})", link.display(), target.display()));
+        }
+    }
+    Ok(own)
+}
+
 fn emulator_exe(repo: &Path) -> &'static str {
     if is_vodka(repo) {
         "vodka.exe"
@@ -289,10 +337,21 @@ fn larp_env(c: &Choice, p: &Paths) -> Vec<(String, String)> {
             env.push(("LARP_IN_WORLD_PIPELINE_WORKERS".into(), n.to_string()));
         }
     }
+    // larp-more-better's way to the same: only compute and drawn pipelines made before the title.
+    if is_more_better(&p.repo) {
+        env.push(("LARP_PREWARM_TIER".into(), "essential".into()));
+        if let Some(n) = HW.get().map(|h| profiles::vodka_pipeline_threads(h.threads)) {
+            env.push(("LARP_PRELOAD_THREADS".into(), n.to_string()));
+        }
+    }
     // Ray tracing off (`rt=0`, the Options box): rays against an empty structure. On skuza 0.8.1
     // its pool grew to 1.5 GB in the city on an 8 GB card (8 fps, 19/12). `extra=` still wins.
     if ini_get(&read_ini(), "rt") == Some("0") {
         env.push(("LARP_RT".into(), "off".into()));
+    }
+    // The cap on the title's own frames (`fps=`, the Limite fps button); 1000 is none in practice.
+    if let Some(fps) = fps_cap(ini_get(&read_ini(), "fps")) {
+        env.push(("LARP_FRAME_RATE".into(), fps.to_string()));
     }
     env.push(("LARP_PIPELINE_HOLD_PRIORITY".into(), "normal".into()));
     // Device-removed data (DRED): a GPU crash (0x887A0006, 2026-12-07) then names the command the
@@ -312,9 +371,13 @@ fn larp_env(c: &Choice, p: &Paths) -> Vec<(String, String)> {
             p.repo.join("cache")
         } else if is_vodka(&p.repo) {
             cache.with_file_name("cache-vodka")
+        } else if is_more_better(&p.repo) {
+            cache.with_file_name("cache-more-better")
         } else {
             cache
         };
+        // Made by `play` before the start, which stops there when it cannot be.
+        let data = if is_more_better(&p.repo) { data.with_file_name("data-more-better") } else { data };
         let _ = std::fs::create_dir_all(&cache);
         env.push(("LARP_CACHE_DIR".into(), cache.display().to_string()));
         env.push(("LARP_DATA_DIR".into(), data.display().to_string()));
@@ -830,6 +893,13 @@ fn play(hwnd: HWND) {
                 ),
                 true,
             );
+            return;
+        }
+        if is_more_better(&p.repo)
+            && let Some((_, data)) = larp_dirs()
+            && let Err(e) = more_better_data(&data)
+        {
+            message(hwnd, &format!("Tes saves n'ont pas pu être reliées à larp-more-better, le jeu n'est pas lancé :\n{e}"), true);
             return;
         }
         // larp keeps its settings and saves in its own folders: the VIctory menu file and the
@@ -1443,6 +1513,60 @@ fn pick_language(hwnd: HWND) {
     set_text(hwnd, ID_LANG, &language_button_text(Some(code)));
 }
 
+/// The caps offered on the title's own frames (`fps=` in the ini; frame generation comes on top):
+/// the value kept, its name in the menu, its name on the button. No value: the title's own cap.
+const FPS_CAPS: [(&str, &str, &str); 7] = [
+    ("", "Celle du jeu (30 fps)", "jeu"),
+    ("1000", "Sans limite", "aucune"),
+    ("30", "30 fps", "30"),
+    ("40", "40 fps", "40"),
+    ("60", "60 fps", "60"),
+    ("90", "90 fps", "90"),
+    ("120", "120 fps", "120"),
+];
+
+/// `fps=` as a whole number of frames a second the emulators take (1 to 1000), else none.
+fn fps_cap(fps: Option<&str>) -> Option<u32> {
+    fps.and_then(|f| f.trim().parse().ok()).filter(|f| (1..=1000).contains(f))
+}
+
+/// The button's text; a cap written by hand in the ini shows as its number.
+fn fps_button_text(fps: Option<&str>) -> String {
+    let value = fps_cap(fps).map(|f| f.to_string()).unwrap_or_default();
+    let name = FPS_CAPS.iter().find(|(v, _, _)| *v == value).map_or(value.as_str(), |(_, _, n)| n);
+    format!("Limite fps : {name}")
+}
+
+/// The cap's button: a menu of [`FPS_CAPS`], the one picked kept in the ini.
+fn pick_fps(hwnd: HWND) {
+    let now = fps_cap(ini_get(&read_ini(), "fps")).map(|f| f.to_string()).unwrap_or_default();
+    // SAFETY: a menu of our own, destroyed here; our own window's button.
+    let picked = unsafe {
+        let menu = CreatePopupMenu();
+        if menu.is_null() {
+            return;
+        }
+        for (i, (value, name, _)) in FPS_CAPS.iter().enumerate() {
+            let label = w(name);
+            AppendMenuW(menu, MF_STRING | if *value == now { MF_CHECKED } else { 0 }, i + 1, label.as_ptr());
+            if i == 1 {
+                AppendMenuW(menu, MF_SEPARATOR, 0, std::ptr::null());
+            }
+        }
+        let mut r: RECT = std::mem::zeroed();
+        GetWindowRect(GetDlgItem(hwnd, ID_FPS), &mut r);
+        let cmd = TrackPopupMenu(menu, TPM_RETURNCMD | TPM_LEFTALIGN, r.left, r.bottom, 0, hwnd, std::ptr::null());
+        DestroyMenu(menu);
+        cmd
+    };
+    if picked <= 0 {
+        return;
+    }
+    let value = FPS_CAPS[picked as usize - 1].0;
+    set_ini_key("fps", value);
+    set_text(hwnd, ID_FPS, &fps_button_text(Some(value)));
+}
+
 /// The name the window shows: "SONIC" in the Sonic look (F4), else the launcher's own.
 fn shown_name() -> String {
     if skin::sonic() { "SONIC".to_owned() } else { app_name() }
@@ -1834,6 +1958,8 @@ fn build_window(hwnd: HWND) {
         control(hwnd, "BUTTON", "X4", radio, R0, ID_FGX_4, font);
         control(hwnd, "BUTTON", "X6", radio, R0, ID_FGX_6, font);
 
+        control(hwnd, "BUTTON", &fps_button_text(ini_get(&read_ini(), "fps")), WS_TABSTOP | WS_GROUP, R0, ID_FPS, font);
+
         control(hwnd, "BUTTON", "Options", grp, R0, ID_GRP_OPTIONS, font);
         control(hwnd, "BUTTON", "Préparer les shaders avant de jouer (~5 min)", check | WS_GROUP, R0, ID_PRELOAD, font);
         control(hwnd, "BUTTON", "Mode compatibilité (plus lent, si le jeu plante)", check, R0, ID_COMPAT, font);
@@ -1898,7 +2024,11 @@ fn build_window(hwnd: HWND) {
     // The grp menu started once in the world: off unless turned on ("modmenu=1").
     set_checked(hwnd, ID_MODMENU, on("modmenu"));
     // Ray tracing: on unless turned off ("rt=0"); off frees up to ~1.5 GB of the card (0.8.1, 19/12).
-    set_checked(hwnd, ID_RT, ini_get(&ini, "rt") != Some("0"));
+    // larp-more-better has no such switch: the box is greyed there.
+    let rt_ok = !is_more_better(&paths(&ini).repo);
+    set_checked(hwnd, ID_RT, !rt_ok || ini_get(&ini, "rt") != Some("0"));
+    // SAFETY: a child of the window being made.
+    unsafe { windows_sys::Win32::UI::Input::KeyboardAndMouse::EnableWindow(GetDlgItem(hwnd, ID_RT), i32::from(rt_ok)) };
     // Discord: offered where VTA VI.ini has an Application ID (discord=...), on unless turned off.
     let discord_ok = ini_get(&ini, "discord").and_then(discord::client_id).is_some();
     set_checked(hwnd, ID_DISCORD, discord_ok && ini_get(&ini, "discordstatus") != Some("0"));
@@ -1963,6 +2093,7 @@ const LEFT: &[(i32, i32, i32, i32, i32)] = &[
     (ID_MID, 148, 248, 124, 28),
     (ID_HIGH, 280, 248, 124, 28),
     (ID_GRP_FG, 0, 296, 420, 108),
+    (ID_FPS, 244, 300, 160, 26),
     (ID_FG_OFF, 16, 328, 66, 28),
     (ID_FG_AMD, 86, 328, 86, 28),
     (ID_FG_FSR, 176, 328, 60, 28),
@@ -2188,6 +2319,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
                 ID_FULLSCREEN => toggle_full(hwnd),
                 ID_MODS => open_mods(hwnd),
                 ID_LANG => pick_language(hwnd),
+                ID_FPS => pick_fps(hwnd),
                 ID_THEME_LIGHT => choose_theme(hwnd, false),
                 ID_THEME_DARK => choose_theme(hwnd, true),
                 ID_SAVE_LIST | ID_PROGRESS_LIST if code == LBN_DBLCLK => use_save(hwnd),
@@ -2345,6 +2477,44 @@ mod tests {
         // Every code is one the game lists in its MicrosoftGame.Config (seen on this build).
         let listed = "en-US fr-FR de-DE it-IT es-ES es-MX pt-BR pt-PT pl-PL ru-RU ko-KR zh-TW";
         assert!(LANGUAGES[1..].iter().all(|(c, _, _)| listed.split(' ').any(|l| l == *c)));
+    }
+
+    #[test]
+    fn fps_caps_are_read_and_named() {
+        assert_eq!(fps_button_text(None), "Limite fps : jeu");
+        assert_eq!(fps_button_text(Some("")), "Limite fps : jeu");
+        assert_eq!(fps_button_text(Some("1000")), "Limite fps : aucune");
+        assert_eq!(fps_button_text(Some(" 60 ")), "Limite fps : 60");
+        assert_eq!(fps_button_text(Some("75")), "Limite fps : 75");
+        assert_eq!((fps_cap(Some("0")), fps_cap(Some("1001")), fps_cap(Some("x"))), (None, None, None));
+        assert!(FPS_CAPS[1..].iter().all(|(v, _, _)| fps_cap(Some(v)).is_some()));
+    }
+
+    /// larp-more-better gets the shared saves through junctions and keeps its other files apart; a
+    /// folder of its own with files in it is never replaced.
+    #[test]
+    fn more_better_shares_the_saves_only() {
+        assert_eq!((playtime_name("VTA more better"), playtime_name("VTA VI larp")), ("VTA VI skuza", "VTA VI larp"));
+        assert!(is_launcher_name("VTA more better") && is_launcher_name("VTA VI skuza") && !is_launcher_name("vta-vi"));
+        let dir = std::env::temp_dir().join(format!("vta-more-better-test-{}", std::process::id()));
+        let shared = dir.join("data");
+        let saves = shared.join("7952987A").join("saves");
+        std::fs::create_dir_all(&saves).unwrap();
+        std::fs::write(saves.join("a"), b"1").unwrap();
+        std::fs::write(shared.join("7952987A").join("settings.ini"), b"x").unwrap();
+        let own = more_better_data(&shared).unwrap().join("7952987A");
+        assert_eq!(std::fs::read(own.join("saves").join("a")).unwrap(), b"1");
+        assert!(!own.join("settings.ini").exists());
+        std::fs::write(own.join("saves").join("b"), b"2").unwrap();
+        assert_eq!(std::fs::read(saves.join("b")).unwrap(), b"2");
+        assert!(more_better_data(&shared).is_ok());
+        std::fs::remove_dir(own.join("storage")).unwrap();
+        std::fs::create_dir(own.join("storage")).unwrap();
+        std::fs::write(own.join("storage").join("c"), b"3").unwrap();
+        assert!(more_better_data(&shared).is_err() && own.join("storage").join("c").is_file());
+        std::fs::remove_dir(own.join("saves")).unwrap();
+        assert!(saves.join("a").is_file());
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     /// The folder VTA VI's setup installs (`vodka\bin\vodka.exe`, `BUILD.txt` with `mvfg=6`) is a

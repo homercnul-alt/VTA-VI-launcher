@@ -903,7 +903,10 @@ pub fn draw_item(lp: LPARAM) {
             ODT_STATIC => {
                 paint_behind(d.hwndItem, mem);
                 if let Some(g) = G::new(mem, (0, 0)) {
-                    g.gradient_text(&text_of(d.hwndItem), r, fonts().title_px, palette().title_from, palette().title_to);
+                    // A name longer than "VTA VI skuza" is made smaller, not cut.
+                    let text = text_of(d.hwndItem);
+                    let size = fonts().title_px * (13.0 / text.chars().count().max(13) as f32).max(0.5) * if text.chars().count() > 13 { 0.92 } else { 1.0 };
+                    g.gradient_text(&text, r, size, palette().title_from, palette().title_to);
                 }
             }
             ODT_LISTBOX => draw_row(d, mem, r),
