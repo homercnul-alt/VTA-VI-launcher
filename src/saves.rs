@@ -281,6 +281,12 @@ pub fn progress_dir(share: &Path) -> PathBuf {
     share.join(PROGRESS_DIR)
 }
 
+/// A name's place in the list: "Partie 10" comes after "Partie 9", not after "Partie 1".
+fn by_number(name: &str) -> (String, u64, String) {
+    let text = name.trim_end_matches(|c: char| c.is_ascii_digit());
+    (text.to_lowercase(), name[text.len()..].parse().unwrap_or(0), name.to_owned())
+}
+
 /// The real-progress saves: every folder in `<game>\Saves\Progression` (an empty one is a new
 /// game not saved yet).
 pub fn list_progress(share: &Path) -> Vec<Entry> {
@@ -290,7 +296,7 @@ pub fn list_progress(share: &Path) -> Vec<Entry> {
         .map(|e| e.path())
         .filter(|p| p.is_dir() && !p.file_name().is_some_and(|n| n.to_string_lossy().starts_with('.')))
         .collect();
-    items.sort();
+    items.sort_by_cached_key(|p| by_number(&p.file_name().unwrap_or_default().to_string_lossy()));
     items
         .into_iter()
         .map(|path| {
@@ -603,6 +609,13 @@ pub fn game_running() -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn numbered_saves_are_in_the_order_of_their_numbers() {
+        let mut names = ["Partie 10", "Partie 2", "Partie 1", "Partie", "Autre", "Partie 9"];
+        names.sort_by_cached_key(|n| by_number(n));
+        assert_eq!(names, ["Autre", "Partie", "Partie 1", "Partie 2", "Partie 9", "Partie 10"]);
+    }
 
     #[test]
     fn container_names() {

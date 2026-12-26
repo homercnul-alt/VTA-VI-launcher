@@ -77,6 +77,7 @@ const ID_RT: i32 = 189;
 const ID_MODS: i32 = 163;
 const ID_LANG: i32 = 188;
 const ID_FPS: i32 = 191;
+const ID_PAD_VOLUME: i32 = 192;
 const ID_M_INFO: i32 = 181;
 const ID_M_LIST: i32 = 182;
 const ID_M_ADD: i32 = 183;
@@ -353,6 +354,11 @@ fn larp_env(c: &Choice, p: &Paths) -> Vec<(String, String)> {
     if let Some(fps) = fps_cap(ini_get(&read_ini(), "fps")) {
         env.push(("LARP_FRAME_RATE".into(), fps.to_string()));
     }
+    // The controller. `LARP_RUMBLE` is our own switch in skuza and larp-more-better; larp does not
+    // know it, and would count it into its pipeline cache's key.
+    if is_vodka(&p.repo) || is_more_better(&p.repo) {
+        env.extend(pad_env(ini_get(&read_ini(), "rumble") != Some("0"), pad_volume(ini_get(&read_ini(), "padvol"))));
+    }
     env.push(("LARP_PIPELINE_HOLD_PRIORITY".into(), "normal".into()));
     // Device-removed data (DRED): a GPU crash (0x887A0006, 2026-12-07) then names the command the
     // card stopped at, the faulting address and the title's program, in `logs\play.log`.
@@ -411,10 +417,22 @@ fn larp_env(c: &Choice, p: &Paths) -> Vec<(String, String)> {
     env
 }
 
+/// The ini's `home=`: the folder of a VIctory build kept apart from the others ("VTA VI old", for
+/// comparing). Its saves are never the ones skuza and larp play, nor copied into theirs.
+fn ini_home(ini: &[(String, String)]) -> Option<PathBuf> {
+    ini_get(ini, "home").map(str::trim).filter(|h| !h.is_empty()).map(PathBuf::from)
+}
+
 /// For a Darner repository: its own home, `%LOCALAPPDATA%\darner-vta-test`, so Darner never moves
 /// `%LOCALAPPDATA%\victory` (its first start without `DARNER_HOME` renames that folder, which the
 /// VIctory build still uses). Seeded once with VIctory's saves and F1 settings. Before any thread.
 fn darner_home(repo: &Path) {
+    // `home=`: a build kept apart, with its own saves, settings and progress ([`share_dir`]).
+    if let Some(home) = ini_home(&read_ini()) {
+        // SAFETY: called first in `main`, before any other thread exists.
+        unsafe { std::env::set_var("VICTORY_HOME", home) };
+        return;
+    }
     if !is_darner(repo) || std::env::var_os("VICTORY_HOME").is_some() || std::env::var_os("DARNER_HOME").is_some() {
         return;
     }
@@ -486,7 +504,7 @@ fn save_ini(c: &Choice, zen3: bool, lowgfx: bool, native: bool, discord_on: bool
     // Keys the window has no control for, kept as the user wrote them.
     let mut text = text;
     let ini = read_ini();
-    for key in ["discord", "fps", "perf", "modmenu_exe", "modmenu_sha256", "nofreeze", "extra", "close", "keep", "window", "stream", "theme", "logo", "sonic", "lang"] {
+    for key in ["discord", "fps", "padvol", "perf", "home", "modmenu_exe", "modmenu_sha256", "nofreeze", "extra", "close", "keep", "window", "stream", "theme", "logo", "sonic", "lang"] {
         if let Some(v) = ini_get(&ini, key) {
             text.push_str(&format!("{key}={v}\r\n"));
         }
@@ -1153,9 +1171,17 @@ fn save_data() -> Option<PathBuf> {
     saves::title_data()
 }
 
-/// `<game folder>\Saves`: also where the fork's F1 menu lists saves for IMPORT SAVE.
+/// `<game folder>\Saves`: also where the fork's F1 menu lists saves for IMPORT SAVE. With `home=`,
+/// `<home>\Saves`: two builds writing the same real-progress save would undo each other's.
 fn share_dir() -> PathBuf {
-    let game = paths(&read_ini()).game;
+    let ini = read_ini();
+    share_of(&ini, &paths(&ini).game)
+}
+
+fn share_of(ini: &[(String, String)], game: &Path) -> PathBuf {
+    if let Some(home) = ini_home(ini) {
+        return home.join("Saves");
+    }
     game.parent().map_or_else(|| base_dir().join("Saves"), |d| d.join("Saves"))
 }
 
@@ -1567,6 +1593,68 @@ fn pick_fps(hwnd: HWND) {
     set_text(hwnd, ID_FPS, &fps_button_text(Some(value)));
 }
 
+/// The levels offered for the controller's own speaker (`padvol=`, percent): the value kept, its
+/// name in the menu.
+const PAD_VOLUMES: [(u32, &str); 6] = [
+    (100, "100 % (normal)"),
+    (75, "75 %"),
+    (50, "50 %"),
+    (30, "30 %"),
+    (15, "15 %"),
+    (0, "Coupé (appels et radio sortent avec le son du jeu)"),
+];
+
+/// `padvol=` in percent, 0 to 100; anything else is 100, the title's own level.
+fn pad_volume(value: Option<&str>) -> u32 {
+    value.and_then(|v| v.trim().parse().ok()).filter(|v| *v <= 100).unwrap_or(100)
+}
+
+/// The controller's vibration and speaker, as skuza and larp-more-better take them. The speaker's
+/// level goes down to -24 dB there; off, its sounds play on the main output.
+fn pad_env(rumble: bool, volume: u32) -> Vec<(String, String)> {
+    let mut env = Vec::new();
+    if !rumble {
+        env.push(("LARP_RUMBLE".into(), "0".into()));
+    }
+    match volume {
+        0 => env.push(("LARP_DS_SPEAKER".into(), "0".into())),
+        1..=99 => env.push(("LARP_DS_SPEAKER_GAIN_DB".into(), format!("{:.1}", (20.0 * (f64::from(volume) / 100.0).log10()).max(-24.0)))),
+        _ => {}
+    }
+    env
+}
+
+fn pad_volume_text(volume: u32) -> String {
+    if volume == 0 { "Son manette : coupé".into() } else { format!("Son manette : {volume} %") }
+}
+
+/// The speaker's button: a menu of [`PAD_VOLUMES`], the one picked kept in the ini.
+fn pick_pad_volume(hwnd: HWND) {
+    let now = pad_volume(ini_get(&read_ini(), "padvol"));
+    // SAFETY: a menu of our own, destroyed here; our own window's button.
+    let picked = unsafe {
+        let menu = CreatePopupMenu();
+        if menu.is_null() {
+            return;
+        }
+        for (i, (value, name)) in PAD_VOLUMES.iter().enumerate() {
+            let label = w(name);
+            AppendMenuW(menu, MF_STRING | if *value == now { MF_CHECKED } else { 0 }, i + 1, label.as_ptr());
+        }
+        let mut r: RECT = std::mem::zeroed();
+        GetWindowRect(GetDlgItem(hwnd, ID_PAD_VOLUME), &mut r);
+        let cmd = TrackPopupMenu(menu, TPM_RETURNCMD | TPM_LEFTALIGN, r.left, r.bottom, 0, hwnd, std::ptr::null());
+        DestroyMenu(menu);
+        cmd
+    };
+    if picked <= 0 {
+        return;
+    }
+    let value = PAD_VOLUMES[picked as usize - 1].0;
+    set_ini_key("padvol", &value.to_string());
+    set_text(hwnd, ID_PAD_VOLUME, &pad_volume_text(value));
+}
+
 /// The name the window shows: "SONIC" in the Sonic look (F4), else the launcher's own.
 fn shown_name() -> String {
     if skin::sonic() { "SONIC".to_owned() } else { app_name() }
@@ -1970,6 +2058,7 @@ fn build_window(hwnd: HWND) {
         control(hwnd, "BUTTON", "Pipelines natifs xmem (expérimental : shaders manquants)", check, R0, ID_NATIVE, font);
         control(hwnd, "BUTTON", "Statut Discord « Joue à GTA VI » (avec le logo)", check, R0, ID_DISCORD, font);
         control(hwnd, "BUTTON", "Vibrations de la manette", check, R0, ID_RUMBLE, font);
+        control(hwnd, "BUTTON", &pad_volume_text(pad_volume(ini_get(&read_ini(), "padvol"))), WS_TABSTOP, R0, ID_PAD_VOLUME, font);
         control(hwnd, "BUTTON", "Fermer les applis inutiles avant de jouer (RAM, VRAM)", check, R0, ID_CLOSEAPPS, font);
         control(hwnd, "BUTTON", "FSR 4 complet (historique gardé : plus net, traînées possibles)", check, R0, ID_FSR4_HISTORY, font);
         control(hwnd, "BUTTON", "Mod menu grp (Z-ROX) en jeu (F4)", check, R0, ID_MODMENU, font);
@@ -2112,7 +2201,8 @@ const LEFT: &[(i32, i32, i32, i32, i32)] = &[
     (ID_LOWGFX, 14, 548, 392, 26),
     (ID_NATIVE, 14, 574, 392, 26),
     (ID_DISCORD, 14, 600, 392, 26),
-    (ID_RUMBLE, 14, 626, 392, 26),
+    (ID_RUMBLE, 14, 626, 214, 26),
+    (ID_PAD_VOLUME, 236, 625, 170, 28),
     (ID_CLOSEAPPS, 14, 652, 392, 26),
     (ID_FSR4_HISTORY, 14, 678, 392, 26),
     (ID_MODMENU, 14, 704, 280, 26),
@@ -2320,6 +2410,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
                 ID_MODS => open_mods(hwnd),
                 ID_LANG => pick_language(hwnd),
                 ID_FPS => pick_fps(hwnd),
+                ID_PAD_VOLUME => pick_pad_volume(hwnd),
                 ID_THEME_LIGHT => choose_theme(hwnd, false),
                 ID_THEME_DARK => choose_theme(hwnd, true),
                 ID_SAVE_LIST | ID_PROGRESS_LIST if code == LBN_DBLCLK => use_save(hwnd),
@@ -2477,6 +2568,27 @@ mod tests {
         // Every code is one the game lists in its MicrosoftGame.Config (seen on this build).
         let listed = "en-US fr-FR de-DE it-IT es-ES es-MX pt-BR pt-PT pl-PL ru-RU ko-KR zh-TW";
         assert!(LANGUAGES[1..].iter().all(|(c, _, _)| listed.split(' ').any(|l| l == *c)));
+    }
+
+    #[test]
+    fn a_build_with_its_own_home_never_shares_progress() {
+        let ini = |home: &str| vec![("home".to_owned(), home.to_owned())];
+        let game = Path::new(r"E:\g\game.exe");
+        assert_eq!(share_of(&ini(r"E:\old\home"), game), PathBuf::from(r"E:\old\home\Saves"));
+        assert_eq!(share_of(&ini(" "), game), PathBuf::from(r"E:\g\Saves"));
+        assert_eq!(share_of(&[], game), PathBuf::from(r"E:\g\Saves"));
+    }
+
+    #[test]
+    fn the_controllers_switches_reach_the_emulator() {
+        let env = |rumble, volume| pad_env(rumble, volume).into_iter().map(|(k, v)| format!("{k}={v}")).collect::<Vec<_>>();
+        assert!(env(true, 100).is_empty());
+        assert_eq!(env(false, 100), ["LARP_RUMBLE=0"]);
+        assert_eq!(env(true, 50), ["LARP_DS_SPEAKER_GAIN_DB=-6.0"]);
+        assert_eq!(env(true, 1), ["LARP_DS_SPEAKER_GAIN_DB=-24.0"]);
+        assert_eq!(env(false, 0), ["LARP_RUMBLE=0", "LARP_DS_SPEAKER=0"]);
+        assert_eq!([None, Some(""), Some("101"), Some("-1"), Some(" 30 "), Some("0")].map(pad_volume), [100, 100, 100, 100, 30, 0]);
+        assert_eq!((pad_volume_text(0), pad_volume_text(30)), ("Son manette : coupé".into(), "Son manette : 30 %".into()));
     }
 
     #[test]
