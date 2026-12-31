@@ -2,6 +2,7 @@
 //! (VIctory-NVIDIA) on the dump in a console window of its own.
 #![windows_subsystem = "windows"]
 
+mod americasm;
 mod apps;
 mod discord;
 mod gamesettings;
@@ -60,6 +61,7 @@ const ID_FGX_6: i32 = 159;
 const ID_PLAY: i32 = 131;
 const ID_QUIT: i32 = 132;
 const ID_ONLINE: i32 = 190;
+const ID_SERVERS: i32 = 193;
 const ID_SAVE_LIST: i32 = 141;
 const ID_SAVE_ADD: i32 = 142;
 const ID_SAVE_USE: i32 = 143;
@@ -85,6 +87,15 @@ const ID_M_TOGGLE: i32 = 184;
 const ID_M_REMOVE: i32 = 185;
 const ID_M_OPEN: i32 = 186;
 const ID_M_CLOSE: i32 = 187;
+// The servers window (`americasm`): its controls (its button on the main window is ID_SERVERS).
+const ID_V_INFO: i32 = 201;
+const ID_V_SEARCH: i32 = 202;
+const ID_V_LIST: i32 = 203;
+const ID_V_ABOUT: i32 = 204;
+const ID_V_JOIN: i32 = 205;
+const ID_V_REFRESH: i32 = 206;
+const ID_V_GET: i32 = 207;
+const ID_V_CLOSE: i32 = 208;
 // The look (`theme`): light or dark.
 const ID_THEME_LIGHT: i32 = 164;
 const ID_THEME_DARK: i32 = 165;
@@ -113,6 +124,7 @@ static FULL: Mutex<Option<(isize, WINDOWPLACEMENT)>> = Mutex::new(None);
 // (Win32_UI_Controls in windows-sys; the two values are fixed by Win32.)
 const SS_LEFT: u32 = 0;
 const SS_BITMAP: u32 = 0x0E;
+const SS_NOPREFIX: u32 = 0x80;
 
 /// The launcher's name: its file's ("VTA VI", or "VTA VI test" for the copy that runs the test
 /// build), which names its settings file, its window and its Discord log.
@@ -1716,9 +1728,11 @@ fn restyle(hwnd: HWND) {
         }
     }
     theme::apply(hwnd);
-    let mods = MODS_WINDOW.load(std::sync::atomic::Ordering::Relaxed);
-    if mods != 0 {
-        theme::apply(mods as HWND);
+    for window in [&MODS_WINDOW, &SERVERS_WINDOW] {
+        let window = window.load(std::sync::atomic::Ordering::Relaxed);
+        if window != 0 {
+            theme::apply(window as HWND);
+        }
     }
 }
 
@@ -1729,36 +1743,47 @@ fn open_mods(owner: HWND) {
         return;
     }
     let open = MODS_WINDOW.load(Relaxed);
-    // SAFETY: our own windows.
+    if open != 0 {
+        // SAFETY: our own window.
+        unsafe { SetForegroundWindow(open as HWND) };
+        return;
+    }
+    MODS_OWNER.store(owner as isize, Relaxed);
+    let hwnd = owned_window(owner, "VtaViMods", mods_wndproc, "Mods", MODS_SIZE);
+    if !hwnd.is_null() {
+        MODS_WINDOW.store(hwnd as isize, Relaxed);
+    }
+}
+
+/// Makes a window of ours over the middle of `owner`, which waits until it is closed.
+fn owned_window(
+    owner: HWND,
+    class: &str,
+    proc: unsafe extern "system" fn(HWND, u32, WPARAM, LPARAM) -> LRESULT,
+    name: &str,
+    size: (i32, i32),
+) -> HWND {
+    let class = w(class);
+    // SAFETY: our own windows; the class is made once (again, Windows refuses it and keeps the first).
     unsafe {
-        if open != 0 {
-            SetForegroundWindow(open as HWND);
-            return;
-        }
-        static CLASS: OnceLock<Vec<u16>> = OnceLock::new();
-        let class = CLASS.get_or_init(|| {
-            let class = w("VtaViMods");
-            let wc = WNDCLASSEXW {
-                cbSize: std::mem::size_of::<WNDCLASSEXW>() as u32,
-                lpfnWndProc: Some(mods_wndproc),
-                hInstance: GetModuleHandleW(std::ptr::null()),
-                hCursor: LoadCursorW(std::ptr::null_mut(), IDC_ARROW),
-                hbrBackground: std::ptr::null_mut(),
-                lpszClassName: class.as_ptr(),
-                ..std::mem::zeroed()
-            };
-            RegisterClassExW(&wc);
-            class
-        });
+        let wc = WNDCLASSEXW {
+            cbSize: std::mem::size_of::<WNDCLASSEXW>() as u32,
+            lpfnWndProc: Some(proc),
+            hInstance: GetModuleHandleW(std::ptr::null()),
+            hCursor: LoadCursorW(std::ptr::null_mut(), IDC_ARROW),
+            hbrBackground: std::ptr::null_mut(),
+            lpszClassName: class.as_ptr(),
+            ..std::mem::zeroed()
+        };
+        RegisterClassExW(&wc);
         let s = ui().scale;
         let style = WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_CLIPCHILDREN;
-        let mut r = RECT { left: 0, top: 0, right: (MODS_SIZE.0 as f32 * s) as i32, bottom: (MODS_SIZE.1 as f32 * s) as i32 };
+        let mut r = RECT { left: 0, top: 0, right: (size.0 as f32 * s) as i32, bottom: (size.1 as f32 * s) as i32 };
         AdjustWindowRectEx(&mut r, style, 0, 0);
         let mut at: RECT = std::mem::zeroed();
         GetWindowRect(owner, &mut at);
         let (wd, ht) = (r.right - r.left, r.bottom - r.top);
-        let title = w(&format!("{} — Mods", app_name()));
-        MODS_OWNER.store(owner as isize, Relaxed);
+        let title = w(&format!("{} — {name}", app_name()));
         let hwnd = CreateWindowExW(
             0,
             class.as_ptr(),
@@ -1774,9 +1799,9 @@ fn open_mods(owner: HWND) {
             std::ptr::null(),
         );
         if !hwnd.is_null() {
-            MODS_WINDOW.store(hwnd as isize, Relaxed);
             windows_sys::Win32::UI::Input::KeyboardAndMouse::EnableWindow(owner, 0);
         }
+        hwnd
     }
 }
 
@@ -1971,6 +1996,251 @@ unsafe extern "system" fn mods_wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lpa
         _ => unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) },
     }
 }
+
+// ---------------------------------------------------------------- AmericasM's servers
+
+/// What the servers window shows.
+struct Servers {
+    all: Vec<americasm::Server>,
+    /// When `all` was read; `None` before the first list and after a try that failed.
+    read_at: Option<std::time::Instant>,
+    trouble: Option<americasm::Trouble>,
+    loading: bool,
+    /// The lines of the window's list, in its order (none while it shows a message).
+    shown: Vec<americasm::Server>,
+}
+
+static SERVERS: Mutex<Servers> = Mutex::new(Servers { all: Vec::new(), read_at: None, trouble: None, loading: false, shown: Vec::new() });
+/// The open servers window (0: none).
+static SERVERS_WINDOW: std::sync::atomic::AtomicIsize = std::sync::atomic::AtomicIsize::new(0);
+/// Posted to it when the list has been read, or could not be.
+const WM_SERVERS_READ: u32 = WM_APP + 1;
+/// Its client size, in 96-dpi units.
+const SERVERS_SIZE: (i32, i32) = (680, 482);
+/// A list younger than this is shown again as it is when the window opens.
+const SERVERS_FRESH: std::time::Duration = std::time::Duration::from_secs(60);
+
+fn servers() -> std::sync::MutexGuard<'static, Servers> {
+    SERVERS.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// Serveurs AmericasM: the public servers, read when the window opens and by Actualiser only.
+fn open_servers(owner: HWND) {
+    let open = SERVERS_WINDOW.load(std::sync::atomic::Ordering::Relaxed);
+    if open != 0 {
+        // SAFETY: our own window.
+        unsafe { SetForegroundWindow(open as HWND) };
+    } else {
+        owned_window(owner, "VtaViServers", servers_wndproc, "Serveurs AmericasM", SERVERS_SIZE);
+    }
+}
+
+/// Reads the list again on a thread of its own, unless one is being read.
+fn read_servers(hwnd: HWND) {
+    let start = !std::mem::replace(&mut servers().loading, true);
+    if start {
+        std::thread::spawn(|| {
+            let answer = americasm::fetch();
+            let mut s = servers();
+            s.loading = false;
+            s.trouble = answer.as_ref().err().copied();
+            s.read_at = answer.is_ok().then(std::time::Instant::now);
+            s.all = answer.unwrap_or_default();
+            drop(s);
+            // The window open now, if any: the one that asked may be closed.
+            let hwnd = SERVERS_WINDOW.load(std::sync::atomic::Ordering::Relaxed);
+            // SAFETY: a message without pointers; a window gone meanwhile just does not get it.
+            unsafe { PostMessageW(hwnd as HWND, WM_SERVERS_READ, 0, 0) };
+        });
+    }
+    show_servers(hwnd);
+}
+
+/// The servers that match the search, or why there is none, with the one picked before still picked.
+fn show_servers(hwnd: HWND) {
+    let picked = selected_server(hwnd).map(|s| s.id);
+    let mut search = [0u16; 128];
+    // SAFETY: the buffer's length given.
+    let len = unsafe { GetWindowTextW(GetDlgItem(hwnd, ID_V_SEARCH), search.as_mut_ptr(), search.len() as i32) };
+    let search = String::from_utf16_lossy(&search[..len.max(0) as usize]);
+    let mut s = servers();
+    let shown: Vec<_> = if s.loading { Vec::new() } else { s.all.iter().filter(|v| v.matches(&search)).cloned().collect() };
+    let lines = if !shown.is_empty() {
+        shown.iter().map(americasm::Server::line).collect()
+    } else {
+        let why = match s.trouble {
+            _ if s.loading => "Lecture de la liste des serveurs…",
+            Some(americasm::Trouble::Offline) => "Pas de réponse d'americasm.tech : vérifie ta connexion, puis clique sur « Actualiser ».",
+            Some(americasm::Trouble::Answer) => "americasm.tech n'a pas envoyé de liste lisible : réessaie plus tard.",
+            None if s.all.is_empty() => "Aucun serveur ouvert pour l'instant.",
+            None => "Aucun serveur ne correspond à la recherche.",
+        };
+        vec![why.to_owned()]
+    };
+    let at = picked.and_then(|id| shown.iter().position(|v| v.id == id));
+    s.shown = shown;
+    drop(s);
+    fill_list(hwnd, ID_V_LIST, &lines);
+    if let Some(at) = at {
+        // SAFETY: a list box of our own window.
+        unsafe { SendMessageW(GetDlgItem(hwnd, ID_V_LIST), LB_SETCURSEL, at, 0) };
+    }
+    describe_server(hwnd);
+}
+
+fn selected_server(hwnd: HWND) -> Option<americasm::Server> {
+    // SAFETY: a list box of our own window.
+    let sel = unsafe { SendMessageW(GetDlgItem(hwnd, ID_V_LIST), LB_GETCURSEL, 0, 0) };
+    usize::try_from(sel).ok().and_then(|i| servers().shown.get(i).cloned())
+}
+
+/// Under the list: what the picked server says of itself, else how many there are.
+fn describe_server(hwnd: HWND) {
+    let text = match selected_server(hwnd) {
+        Some(s) => {
+            let about = if s.about.is_empty() { "Pas de description.".to_owned() } else { s.about };
+            if s.tags.is_empty() { about } else { format!("{about}\n{}", s.tags.join(" · ")) }
+        }
+        None => {
+            let s = servers();
+            let players: u32 = s.shown.iter().map(|v| v.players).sum();
+            match s.shown.len() {
+                0 => String::new(),
+                n => format!("Serveurs : {n} · Joueurs : {players}\nChoisis un serveur pour lire sa description."),
+            }
+        }
+    };
+    set_text(hwnd, ID_V_ABOUT, &text);
+}
+
+/// Télécharger AmericasM is there only while it is not installed.
+fn show_americasm(hwnd: HWND) {
+    let show = if americasm::installed() { SW_HIDE } else { SW_SHOWNA };
+    // SAFETY: a button of our own window.
+    unsafe { ShowWindow(GetDlgItem(hwnd, ID_V_GET), show) };
+}
+
+/// Opens AmericasM on the picked server: it starts the game by itself, with its own settings.
+fn join_server(hwnd: HWND) {
+    let Some(link) = selected_server(hwnd).and_then(|s| americasm::link(&s.id)) else {
+        message(hwnd, "Choisis d'abord un serveur dans la liste.", false);
+        return;
+    };
+    if !americasm::installed() {
+        if ask(
+            hwnd,
+            "AmericasM n'est pas installé.\n\n\
+             C'est lui qui lance le jeu et rejoint le serveur. Installe-le depuis son site, puis reviens \
+             cliquer sur Rejoindre.\n\nOuvrir americasm.tech ?",
+        ) {
+            shell_open(hwnd, americasm::DOWNLOAD_PAGE, None);
+        }
+        return;
+    }
+    if saves::game_running() {
+        message(hwnd, "Ferme le jeu avant de rejoindre un serveur : AmericasM lance le sien.", true);
+        return;
+    }
+    // SAFETY: plain query on our own window.
+    let owner = unsafe { GetWindow(hwnd, GW_OWNER) };
+    if checked(owner, ID_CLOSEAPPS) && !close_apps(hwnd, checked(owner, ID_DISCORD)) {
+        return;
+    }
+    if !shell_open(hwnd, &link, None) {
+        message(hwnd, "AmericasM ne s'est pas lancé.", true);
+        return;
+    }
+    close_servers(hwnd);
+    // SAFETY: our own window; AmericasM takes over from here.
+    unsafe { ShowWindow(owner, SW_MINIMIZE) };
+}
+
+fn close_servers(hwnd: HWND) {
+    // SAFETY: our own windows; the owner is enabled again before this one goes, so it gets the focus.
+    unsafe {
+        let owner = GetWindow(hwnd, GW_OWNER);
+        windows_sys::Win32::UI::Input::KeyboardAndMouse::EnableWindow(owner, 1);
+        DestroyWindow(hwnd);
+        SetForegroundWindow(owner);
+    }
+}
+
+unsafe extern "system" fn servers_wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
+    if let Some(r) = skin_message(hwnd, msg, wparam, lparam) {
+        return r;
+    }
+    match msg {
+        WM_CREATE => {
+            SERVERS_WINDOW.store(hwnd as isize, std::sync::atomic::Ordering::Relaxed);
+            let font = ui().font;
+            let info = "AmericasM est un multijoueur pour GTA VI, installé à part. Rejoindre l'ouvre : il lance le jeu et se \
+                        connecte tout seul, avec son propre émulateur et ses propres réglages, pas ceux de ce launcher.";
+            let list = WS_BORDER | WS_VSCROLL | WS_TABSTOP | LBS_NOTIFY as u32 | LBS_NOINTEGRALHEIGHT as u32;
+            // SAFETY: children of the window being made; the hint's text lives through its call.
+            unsafe {
+                let info = control(hwnd, "STATIC", info, SS_LEFT, (20, 16, 640, 58), ID_V_INFO, font);
+                skin::register(info, hwnd, skin::Kind::Dim);
+                let search = control(hwnd, "EDIT", "", WS_BORDER | WS_TABSTOP | ES_AUTOHSCROLL as u32, (28, 86, 624, 20), ID_V_SEARCH, font);
+                let hint = w("Rechercher un serveur (nom, tag, description)");
+                SendMessageW(search, windows_sys::Win32::UI::Controls::EM_SETCUEBANNER, 1, hint.as_ptr() as LPARAM);
+                SendMessageW(search, windows_sys::Win32::UI::Controls::EM_LIMITTEXT, 80, 0);
+                control(hwnd, "LISTBOX", "", list, (24, 122, 632, 216), ID_V_LIST, font);
+                // The servers' own words: an « & » in them is an « & ».
+                let about = control(hwnd, "STATIC", "", SS_LEFT | SS_NOPREFIX, (20, 350, 640, 74), ID_V_ABOUT, font);
+                skin::register(about, hwnd, skin::Kind::Dim);
+                control(hwnd, "BUTTON", "Rejoindre", WS_TABSTOP | WS_GROUP, (16, 434, 140, 32), ID_V_JOIN, font);
+                control(hwnd, "BUTTON", "Actualiser", WS_TABSTOP, (164, 434, 110, 32), ID_V_REFRESH, font);
+                control(hwnd, "BUTTON", "Télécharger AmericasM", WS_TABSTOP, (282, 434, 180, 32), ID_V_GET, font);
+                control(hwnd, "BUTTON", "Fermer", WS_TABSTOP, (564, 434, 100, 32), ID_V_CLOSE, font);
+            }
+            show_americasm(hwnd);
+            let fresh = servers().read_at.is_some_and(|t| t.elapsed() < SERVERS_FRESH);
+            if fresh { show_servers(hwnd) } else { read_servers(hwnd) }
+            theme::apply(hwnd);
+            skin::fade_in(hwnd);
+            0
+        }
+        WM_SERVERS_READ => {
+            show_servers(hwnd);
+            0
+        }
+        WM_COMMAND => {
+            let code = ((wparam >> 16) & 0xffff) as u32;
+            match (wparam & 0xffff) as i32 {
+                ID_V_SEARCH if code == EN_CHANGE => show_servers(hwnd),
+                ID_V_LIST if code == LBN_SELCHANGE => describe_server(hwnd),
+                ID_V_LIST if code == LBN_DBLCLK => join_server(hwnd),
+                ID_V_JOIN => join_server(hwnd),
+                ID_V_REFRESH => read_servers(hwnd),
+                ID_V_GET => {
+                    shell_open(hwnd, americasm::DOWNLOAD_PAGE, None);
+                }
+                // IDCANCEL: Échap.
+                ID_V_CLOSE | IDCANCEL => close_servers(hwnd),
+                _ => {}
+            }
+            0
+        }
+        // Used again: AmericasM may have been installed meanwhile.
+        WM_ACTIVATE if (wparam & 0xffff) != 0 => {
+            show_americasm(hwnd);
+            // SAFETY: the field of our own window.
+            unsafe { windows_sys::Win32::UI::Input::KeyboardAndMouse::SetFocus(GetDlgItem(hwnd, ID_V_SEARCH)) };
+            0
+        }
+        WM_CLOSE => {
+            close_servers(hwnd);
+            0
+        }
+        WM_DESTROY => {
+            SERVERS_WINDOW.store(0, std::sync::atomic::Ordering::Relaxed);
+            0
+        }
+        // SAFETY: default handling.
+        _ => unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) },
+    }
+}
+
 fn build_window(hwnd: HWND) {
     let Ui { font, title_font, .. } = ui();
     let hw = HW.get().cloned().unwrap_or_default();
@@ -2086,6 +2356,7 @@ fn build_window(hwnd: HWND) {
         control(hwnd, "BUTTON", "JOUER", BS_DEFPUSHBUTTON as u32 | WS_TABSTOP, R0, ID_PLAY, font);
         control(hwnd, "BUTTON", "Quitter", WS_TABSTOP, R0, ID_QUIT, font);
         control(hwnd, "BUTTON", "EN LIGNE (SixM)", WS_TABSTOP, R0, ID_ONLINE, font);
+        control(hwnd, "BUTTON", "Serveurs AmericasM", WS_TABSTOP, R0, ID_SERVERS, font);
     }
     sync_progress(hwnd);
     refresh_saves(hwnd);
@@ -2222,7 +2493,7 @@ const NARROW_W: i32 = 460;
 const NARROW_SAVES_Y: i32 = 834;
 const NARROW_SAVES_MIN: i32 = 220;
 const NARROW_H: i32 = NARROW_SAVES_Y + NARROW_SAVES_MIN + 60 + ONLINE_ROW;
-/// The narrow window's row for EN LIGNE, between the saves and the bottom row.
+/// The narrow window's row for EN LIGNE and the servers, between the saves and the bottom row.
 const ONLINE_ROW: i32 = 44;
 /// The wide window's first size, and the smallest client size of any window.
 const WIDE_START: (i32, i32) = (1100, 840);
@@ -2292,9 +2563,11 @@ fn layout(hwnd: HWND) {
     put(ID_PLAY, right - 260, by - 6, 144, 46);
     put(ID_FULLSCREEN, right - 420, by, 148, 36);
     if cw >= WIDE {
-        put(ID_ONLINE, right - 580, by, 152, 36);
+        put(ID_ONLINE, right - 740, by, 152, 36);
+        put(ID_SERVERS, right - 580, by, 152, 36);
     } else {
-        put(ID_ONLINE, right - LEFT_W, by - ONLINE_ROW, LEFT_W, 36);
+        put(ID_ONLINE, right - LEFT_W, by - ONLINE_ROW, 206, 36);
+        put(ID_SERVERS, right - 206, by - ONLINE_ROW, 206, 36);
     }
     // SAFETY: our own window.
     unsafe {
@@ -2402,6 +2675,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
             match (wparam & 0xffff) as i32 {
                 ID_PLAY => play(hwnd),
                 ID_ONLINE => play_online(hwnd),
+                ID_SERVERS => open_servers(hwnd),
                 ID_SAVE_ADD => add_save(hwnd),
                 ID_SAVE_NEW => new_game(hwnd),
                 ID_SAVE_USE => use_save(hwnd),
@@ -2544,6 +2818,11 @@ fn main() {
                 toggle_sonic(hwnd);
                 continue;
             }
+            // The servers window: Tab between its search, list and buttons, Échap closes it.
+            let servers = SERVERS_WINDOW.load(std::sync::atomic::Ordering::Relaxed);
+            if servers != 0 && IsDialogMessageW(servers as HWND, &msg) != 0 {
+                continue;
+            }
             if IsDialogMessageW(hwnd, &msg) == 0 {
                 TranslateMessage(&msg);
                 DispatchMessageW(&msg);
@@ -2646,7 +2925,7 @@ mod tests {
     }
 }
 
-/// The messages `skin` answers for both windows: their painting, their labels' and lists' colours,
+/// The messages `skin` answers for every window: their painting, their labels' and lists' colours,
 /// the owner-drawn controls.
 fn skin_message(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> Option<LRESULT> {
     match msg {
@@ -2655,7 +2934,7 @@ fn skin_message(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> Option<
             Some(0)
         }
         WM_ERASEBKGND => Some(1),
-        WM_CTLCOLORSTATIC | WM_CTLCOLORLISTBOX => Some(skin::ctl_color(msg, wparam as HDC, lparam as HWND)),
+        WM_CTLCOLORSTATIC | WM_CTLCOLORLISTBOX | WM_CTLCOLOREDIT => Some(skin::ctl_color(msg, wparam as HDC, lparam as HWND)),
         WM_DRAWITEM => {
             skin::draw_item(lparam);
             Some(1)

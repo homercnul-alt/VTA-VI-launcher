@@ -20,6 +20,9 @@ The launcher's interface is in French; the button names below are given as they 
 - **Mods**: the « Mods… » window lists mods (`.dll`, `.asi`) and VISE plugins and scripts (`.asi`,
   `.luau`), turns them on or off, and adds new ones from a file or an archive (`.zip`, `.7z`,
   `.rar`).
+- **Online**: « EN LIGNE (SixM) » starts SixM. « Serveurs AmericasM » lists the public servers of
+  [AmericasM](https://americasm.tech); « Rejoindre » opens AmericasM, installed separately, which
+  starts the game with its own emulator and settings.
 - **Close unused apps**: before playing, closes what takes RAM and VRAM (browsers, other
   launchers…), but never Windows itself, the emulator, Steam, Discord, the graphics card's or
   controller's software, OBS or terminals. The list is shown before anything is closed.

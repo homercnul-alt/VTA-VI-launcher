@@ -78,8 +78,8 @@ fn installed_dirs() -> Vec<PathBuf> {
         }
         let sub = String::from_utf16_lossy(&name[..len as usize]);
         let path = format!(r"{UNINSTALL}\{sub}");
-        if read_string(&path, "DisplayName").is_some_and(|n| DEFAULT_DIRS.contains(&n.trim()))
-            && let Some(dir) = read_string(&path, "InstallLocation").filter(|d| !d.trim().is_empty())
+        if read_string(HKEY_CURRENT_USER, &path, "DisplayName").is_some_and(|n| DEFAULT_DIRS.contains(&n.trim()))
+            && let Some(dir) = read_string(HKEY_CURRENT_USER, &path, "InstallLocation").filter(|d| !d.trim().is_empty())
         {
             out.push(PathBuf::from(dir.trim().trim_matches('"')));
         }
@@ -89,12 +89,13 @@ fn installed_dirs() -> Vec<PathBuf> {
     out
 }
 
-fn read_string(subkey: &str, value: &str) -> Option<String> {
+/// A text value of the registry.
+pub fn read_string(root: HKEY, subkey: &str, value: &str) -> Option<String> {
     let (sk, v) = (w(subkey), w(value));
     let mut len = 0u32;
     // SAFETY: NUL-terminated names; the first call only asks for the size.
     if unsafe {
-        RegGetValueW(HKEY_CURRENT_USER, sk.as_ptr(), v.as_ptr(), RRF_RT_REG_SZ, std::ptr::null_mut(), std::ptr::null_mut(), &mut len)
+        RegGetValueW(root, sk.as_ptr(), v.as_ptr(), RRF_RT_REG_SZ, std::ptr::null_mut(), std::ptr::null_mut(), &mut len)
     } != ERROR_SUCCESS
         || len == 0
         || len > 64 * 1024
@@ -104,7 +105,7 @@ fn read_string(subkey: &str, value: &str) -> Option<String> {
     let mut buf = vec![0u16; (len as usize).div_ceil(2)];
     // SAFETY: a buffer of `len` bytes.
     if unsafe {
-        RegGetValueW(HKEY_CURRENT_USER, sk.as_ptr(), v.as_ptr(), RRF_RT_REG_SZ, std::ptr::null_mut(), buf.as_mut_ptr().cast(), &mut len)
+        RegGetValueW(root, sk.as_ptr(), v.as_ptr(), RRF_RT_REG_SZ, std::ptr::null_mut(), buf.as_mut_ptr().cast(), &mut len)
     } != ERROR_SUCCESS
     {
         return None;

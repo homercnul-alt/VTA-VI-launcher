@@ -83,7 +83,7 @@ const PROTECTED: [&str; 24] = [
 
 /// Never closed for having a window open (the ini's `close=` can still name them): Windows' shell
 /// and security, the graphics driver's software, controller and audio tools, recording, terminals.
-const IMPORTANT: [&str; 49] = [
+const IMPORTANT: [&str; 50] = [
     "applicationframehost.exe",
     "textinputhost.exe",
     "startmenuexperiencehost.exe",
@@ -133,6 +133,7 @@ const IMPORTANT: [&str; 49] = [
     "sixm.exe",
     "sixm_launcher.exe",
     "sixm.updateagent.exe",
+    "americasm.exe",
 ];
 
 /// `close=a.exe;b.exe` or `keep=...` of the ini: file names, lower case, `.exe` added.

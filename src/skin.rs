@@ -42,6 +42,8 @@ pub enum Kind {
     Secondary,
     /// A list box: rows in a rounded well.
     List,
+    /// A text field, in a well like the lists'.
+    Field,
     /// A label in the softer text colour.
     Dim,
 }
@@ -326,6 +328,7 @@ pub fn style_for(class: &str, style: u32) -> (u32, Option<Kind>) {
             }
         }
         "LISTBOX" => ((style & !WS_BORDER) | LBS_OWNERDRAWFIXED as u32 | LBS_HASSTRINGS as u32, Some(Kind::List)),
+        "EDIT" => (style & !WS_BORDER, Some(Kind::Field)),
         _ => (style, None),
     }
 }
@@ -764,7 +767,7 @@ fn paint_background(hwnd: HWND, hdc: HDC, off: (i32, i32)) {
         .filter(|(r, _)| r.right > r.left && r.bottom > r.top)
         .collect();
     let lists: Vec<RECT> =
-        ours.iter().filter(|(_, k)| *k == Kind::List).filter_map(|(h, _)| rect_in_parent(*h as HWND)).collect();
+        ours.iter().filter(|(_, k)| matches!(k, Kind::List | Kind::Field)).filter_map(|(h, _)| rect_in_parent(*h as HWND)).collect();
     if let Some(g) = G::new(hdc, off) {
         g.fill_rect(rc, Brush::line(rc, pal.bg_top, pal.bg_bottom, false));
         g.glow(RECT { left: cw * 55 / 100, top: -ch * 45 / 100, right: cw * 125 / 100, bottom: ch * 45 / 100 }, pal.glow_a);
@@ -840,12 +843,13 @@ pub fn paint_behind(h: HWND, hdc: HDC) {
     }
 }
 
-/// `WM_CTLCOLORSTATIC` (labels) and `WM_CTLCOLORLISTBOX` (the part of a list below its rows).
+/// `WM_CTLCOLORSTATIC` (labels), `WM_CTLCOLORLISTBOX` (the part of a list below its rows) and
+/// `WM_CTLCOLOREDIT` (text fields).
 pub fn ctl_color(msg: u32, hdc: HDC, control: HWND) -> LRESULT {
     let pal = palette();
     // SAFETY: the HDC the message hands the window; stock or cached brushes.
     unsafe {
-        if msg == WM_CTLCOLORLISTBOX {
+        if msg == WM_CTLCOLORLISTBOX || msg == WM_CTLCOLOREDIT {
             SetBkColor(hdc, gdi(pal.well));
             SetTextColor(hdc, gdi(pal.text));
             return well_brush() as LRESULT;
